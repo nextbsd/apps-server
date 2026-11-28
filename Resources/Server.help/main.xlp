@@ -6,9 +6,7 @@
   <title>Server Help</title>
 </header>
 
-<chapter id="connecting" name="Your computers" src="connecting.xlp" keywords="sidebar bonjour network connect password root key sign in nextbsd">
-  <section id="advanced" name="Advanced, Terminal and Files" src="advanced.xlp" keywords="advanced terminal shell files sftp serveradmin"/>
-</chapter>
+<chapter id="connecting" name="Your computers" src="connecting.xlp" keywords="sidebar bonjour network connect password root key sign in nextbsd serveradmin"/>
 <chapter id="overview" name="Overview" src="overview.xlp" keywords="processor memory storage health"/>
 <chapter id="users" name="Users" src="users.xlp" keywords="accounts share directory space quota administrator password"/>
 <chapter id="updates" name="Updates" src="updates.xlp" keywords="update version restart boot environment"/>

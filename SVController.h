@@ -18,14 +18,12 @@
 	NSWindow *window;
 	NSScrollView *sideScroll, *mainScroll;
 	SVFlipView *side, *page;
-	NSButton *advancedCheck;
 	SVBrowser *browser;
 
 	NSMutableArray *computers;	/* SVConnection, This computer first */
 	NSMutableDictionary *found;	/* name -> Bonjour info, on the network now */
 	SVConnection *current;
 	NSString *section;		/* "overview", "users", ... */
-	BOOL advanced;
 
 	/* serveradmin answers: computer name -> key -> JSON */
 	NSMutableDictionary *cache;
@@ -56,7 +54,5 @@
 - (void)renderStorage:(SVPage *)p;
 - (void)renderJails:(SVPage *)p;
 - (void)renderLogs:(SVPage *)p;
-- (void)renderTerminal:(SVPage *)p;
-- (void)renderFiles:(SVPage *)p;
 - (void)loadSection:(NSString *)s for:(SVConnection *)c;
 @end

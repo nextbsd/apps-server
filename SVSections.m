@@ -182,10 +182,6 @@ D(id v)
 		    S([st objectForKey:@"jails"]),
 		    D([st objectForKey:@"jails"]) == 1 ? @"" : @"s"]];
 	[p endCard];
-	if (advanced)
-		[p note:[NSString stringWithFormat:@"FreeBSD %@ · %@ · up %.0f hours",
-		    S([st objectForKey:@"freebsd"]), S([st objectForKey:@"arch"]),
-		    D([st objectForKey:@"uptime"]) / 3600]];
 }
 
 /* ---- Users ------------------------------------------------------------- */
@@ -260,9 +256,7 @@ D(id v)
 		[bs addObject:SVButton(@"Delete…", self, @selector(deleteUser:), name)];
 		[p row:[NSString stringWithFormat:@"%@ (%@)",
 		    S([u objectForKey:@"full_name"]), name]
-		    detail:[NSString stringWithFormat:@"%@%@",
-		    advanced ? [S([u objectForKey:@"home"]) stringByAppendingString:
-		    @" · "] : @"", space] buttons:bs];
+		    detail:space buttons:bs];
 	}
 }
 
@@ -474,10 +468,6 @@ D(id v)
 		[p row:@"An update keeps" detail:nil buttons:
 		    [NSArray arrayWithObject:keep]];
 	}
-	if (advanced)
-		[p note:@"pkg update && pkg upgrade -n · pkg upgrade -F · bectl "
-		    "list -H · bectl activate · bectl destroy -o, through "
-		    "SettingsHelper's Update operations"];
 }
 
 - (void)updateDo:(id)sender
@@ -598,9 +588,6 @@ D(id v)
 	if ([disks count])
 		[p buttons:[NSArray arrayWithObject:SVButton(@"New Pool…", self,
 		    @selector(newPool:), nil)]];
-	if (advanced)
-		[p note:@"zpool status · zpool scrub · zpool create · zpool add · "
-		    "zpool attach, through serveradmin pool"];
 }
 
 /* zpool's "scrub repaired 0B in 00:00:01 with 0 errors on Sat Nov 28
@@ -778,9 +765,6 @@ D(id v)
 			    @selector(baseRevert:), nil)];
 		[p buttons:bs];
 	}
-	if (advanced)
-		[p note:@"<pool>/jails/base, mounted read-only into each jail "
-		    "(nullfs); pkg -r upgrade"];
 	[p endCard];
 
 	[p buttons:[NSArray arrayWithObject:SVButton(@"+ Create Jail…", self,
@@ -794,10 +778,8 @@ D(id v)
 		NSString *n = S([j objectForKey:@"name"]);
 		BOOL run = [[j objectForKey:@"running"] boolValue];
 		NSMutableArray *bs = [NSMutableArray array];
-		NSString *detail = [NSString stringWithFormat:@"%@  ·  FreeBSD %@%@",
-		    run ? @"Running" : @"Stopped", S([j objectForKey:@"release"]),
-		    advanced && run ? [NSString stringWithFormat:@"  ·  %@ · JID %@",
-		    S([j objectForKey:@"address"]), S([j objectForKey:@"jid"])] : @""];
+		NSString *detail = [NSString stringWithFormat:@"%@  ·  FreeBSD %@",
+		    run ? @"Running" : @"Stopped", S([j objectForKey:@"release"])];
 
 		if (run) {
 			[bs addObject:SVButton(@"Stop", self, @selector(jailStop:), n)];
@@ -1413,80 +1395,4 @@ D(id v)
 	SVInform(@"Logs", @"Saving system.log to Downloads.");
 }
 
-/* ---- Terminal and Files (Advanced) -------------------------------------- */
-
-- (void)renderTerminal:(SVPage *)p
-{
-	[p title:@"Terminal"];
-	[p text:[NSString stringWithFormat:@"A shell on %@ as root, over the "
-	    "connection Server already has. Everything Server does is also a "
-	    "serveradmin command you can run there.", [self displayName:current]]];
-	[p buttons:[NSArray arrayWithObject:SVButton(@"Open Terminal", self,
-	    @selector(openTerminal:), nil)]];
-}
-
-- (void)openTerminal:(id)sender
-{
-	[self openTerminalOn:current command:nil];
-}
-
-- (void)renderFiles:(SVPage *)p
-{
-	[p title:@"Files"];
-	[p text:[NSString stringWithFormat:@"Files on %@, over sftp on the same "
-	    "connection. Open a file browser session in Terminal, or copy a "
-	    "file into Downloads.", [self displayName:current]]];
-	[p buttons:[NSArray arrayWithObjects:SVButton(@"Open sftp", self,
-	    @selector(openSftp:), nil), SVButton(@"Copy a File to Downloads…",
-	    self, @selector(copyFile:), nil), nil]];
-}
-
-- (void)openSftp:(id)sender
-{
-	NSMutableArray *a = [current sshArguments];
-	NSString *path = [SVSupportDirectory() stringByAppendingPathComponent:
-	    [NSString stringWithFormat:@"sftp-%@.sh", [current name]]];
-	NSMutableString *script = [NSMutableString stringWithString:
-	    @"#!/bin/sh\nexec /usr/bin/sftp"];
-	NSEnumerator *e;
-	NSString *s;
-	NSTask *t = [[NSTask new] autorelease];
-	NSMutableDictionary *env = [NSMutableDictionary dictionaryWithDictionary:
-	    [[NSProcessInfo processInfo] environment]];
-
-	[a removeObject:@"BatchMode=yes"];
-	e = [a objectEnumerator];
-	while ((s = [e nextObject]) != nil)
-		[script appendFormat:@" '%@'", s];
-	[script appendString:@"\n"];
-	[script writeToFile:path atomically:YES encoding:NSUTF8StringEncoding
-	    error:NULL];
-	[[NSFileManager defaultManager] setAttributes:[NSDictionary
-	    dictionaryWithObject:[NSNumber numberWithShort:0700]
-	    forKey:NSFilePosixPermissions] ofItemAtPath:path error:NULL];
-	[env setObject:path forKey:@"SHELL"];
-	[t setLaunchPath:@"/System/Applications/Terminal.app/Terminal"];
-	[t setEnvironment:env];
-	NS_DURING
-		[t launch];
-	NS_HANDLER
-	NS_ENDHANDLER
-}
-
-- (void)copyFile:(id)sender
-{
-	SVForm *f = [[[SVForm alloc] initWithTitle:@"Copy a File to Downloads"
-	    text:nil] autorelease];
-	NSTextField *path = [f field:[NSString stringWithFormat:@"Path on %@",
-	    [current name]] value:@"/" secure:NO];
-	NSString *down = [NSHomeDirectory() stringByAppendingPathComponent:
-	    @"Downloads"];
-
-	if (![f runWithButton:@"Copy"])
-		return;
-	[[NSFileManager defaultManager] createDirectoryAtPath:down
-	    withIntermediateDirectories:YES attributes:nil error:NULL];
-	[self fetch:[path stringValue] as:[down stringByAppendingPathComponent:
-	    [[path stringValue] lastPathComponent]] from:current];
-}
 @end

@@ -9,16 +9,10 @@
 #define	KNOWN_KEY	@"KnownComputers"
 
 static NSArray *
-SVSections(BOOL advanced)
+SVSections(void)
 {
-	NSMutableArray *a = [NSMutableArray arrayWithObjects:
-	    @"overview", @"users", @"software", @"storage", @"jails", @"logs", nil];
-
-	if (advanced) {
-		[a addObject:@"terminal"];
-		[a addObject:@"files"];
-	}
-	return a;
+	return [NSArray arrayWithObjects:@"overview", @"users", @"software",
+	    @"storage", @"jails", @"logs", nil];
 }
 
 static NSString *
@@ -26,8 +20,7 @@ SVSectionTitle(NSString *s)
 {
 	NSDictionary *t = [NSDictionary dictionaryWithObjectsAndKeys:
 	    @"Overview", @"overview", @"Users", @"users", @"Updates", @"software",
-	    @"Storage", @"storage", @"Jails", @"jails", @"Logs", @"logs",
-	    @"Terminal", @"terminal", @"Files", @"files", nil];
+	    @"Storage", @"storage", @"Jails", @"jails", @"Logs", @"logs", nil];
 	return [t objectForKey:s];
 }
 
@@ -111,7 +104,6 @@ SVSectionTitle(NSString *s)
 	[computers addObject:[[[SVConnection alloc] initWithName:me
 	    host:@"localhost" local:YES] autorelease]];
 	current = [computers objectAtIndex:0];
-	advanced = [[NSUserDefaults standardUserDefaults] boolForKey:@"Advanced"];
 	[self restoreKnown];
 	return self;
 }
@@ -187,7 +179,7 @@ SVSectionTitle(NSString *s)
 	content = [window contentView];
 
 	sideScroll = [[NSScrollView alloc] initWithFrame:
-	    NSMakeRect(0, 36, SIDE_W, r.size.height - 36)];
+	    NSMakeRect(0, 0, SIDE_W, r.size.height)];
 	[sideScroll setHasVerticalScroller:YES];
 	[sideScroll setAutohidesScrollers:YES];
 	[sideScroll setAutoresizingMask:NSViewHeightSizable];
@@ -195,11 +187,6 @@ SVSectionTitle(NSString *s)
 	side = [[SVFlipView alloc] initWithFrame:NSMakeRect(0, 0, SIDE_W, 400)];
 	[sideScroll setDocumentView:side];
 	[content addSubview:sideScroll];
-
-	advancedCheck = [SVCheck(@"Advanced", advanced, self,
-	    @selector(toggleAdvanced:), nil) retain];
-	[advancedCheck setFrameOrigin:NSMakePoint(14, 8)];
-	[content addSubview:advancedCheck];
 
 	line = [[[NSBox alloc] initWithFrame:NSMakeRect(SIDE_W, 0, 1,
 	    r.size.height)] autorelease];
@@ -255,17 +242,6 @@ SVSectionTitle(NSString *s)
 
 - (void)windowDidResize:(NSNotification *)n
 {
-	[self render];
-}
-
-- (void)toggleAdvanced:(id)sender
-{
-	advanced = [(NSButton *)sender state] == NSOnState;
-	[[NSUserDefaults standardUserDefaults] setBool:advanced forKey:@"Advanced"];
-	if (!advanced && ([section isEqual:@"terminal"] ||
-	    [section isEqual:@"files"]))
-		ASSIGN(section, @"overview");
-	[self load];
 	[self render];
 }
 
@@ -573,7 +549,7 @@ SVSectionTitle(NSString *s)
 	[h setFrame:NSMakeRect(14, y, SIDE_W - 20, 14)];
 	[side addSubview:h];
 	y += 20;
-	e = [SVSections(advanced) objectEnumerator];
+	e = [SVSections() objectEnumerator];
 	while ((s = [e nextObject]) != nil) {
 		NSString *title = SVSectionTitle(s);
 		if ([s isEqual:@"software"] && [[[cache objectForKey:[current name]]
@@ -653,10 +629,6 @@ SVSectionTitle(NSString *s)
 		[self renderJails:p];
 	else if ([section isEqual:@"logs"])
 		[self renderLogs:p];
-	else if ([section isEqual:@"terminal"])
-		[self renderTerminal:p];
-	else if ([section isEqual:@"files"])
-		[self renderFiles:p];
 	[p finish];
 	[page setNeedsDisplay:YES];
 }

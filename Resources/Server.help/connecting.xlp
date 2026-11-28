@@ -11,3 +11,4 @@
   <li>The first time, Server remembers the computer's identity. If that ever changes, Server stops and tells you, instead of connecting to something else.</li>
 </ul>
 <p><b>NextBSD only.</b> Server manages NextBSD computers and nothing else. Anything else is refused with "isn't a NextBSD computer".</p>
+<p><b>In Terminal.</b> Everything Server does is also a <b>serveradmin</b> command you can run as root on that computer, for example <kbd>serveradmin status</kbd>. See <kbd>man serveradmin</kbd>.</p>

@@ -41,7 +41,6 @@ and the decisions are recorded on the epic.
 | Storage | Pools and their disks; Check for Errors (scrub); New Pool, Add Disks |
 | Jails | One FreeBSD base system per computer (pkgbase); thin jails with a name only; Start, Stop, Restart, Console, Security, Move or Clone, Delete |
 | Logs | Crash dumps over the network (netdump), who's connected, recent events |
-| Terminal, Files | With **Advanced** on: a root shell in Terminal, sftp |
 
 The Help book is `Resources/Server.help`.
 
