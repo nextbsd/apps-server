@@ -1,0 +1,8 @@
+<p><b>Storage</b> shows each <b>pool</b> (the disks NextBSD keeps your files on) and its disks, grouped by how they protect each other:</p>
+<ul>
+  <li><b>One disk</b>: no spare copy.</li>
+  <li><b>Mirror</b>: every disk holds the same data; any one can fail.</li>
+  <li><b>RAID-Z</b>: spread over three or more disks with parity; any one can fail.</li>
+</ul>
+<p><b>Check for Errors</b> reads every block and repairs what it can, while you keep working.</p>
+<p><b>Disks not in use</b> lists disks that aren't in a pool. <b>New Pool</b> makes a pool from them, and <b>Add Disks</b> makes an existing pool bigger, or turns a one-disk pool into a mirror. Everything on the disks you pick is erased.</p>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Server Help: the book Help shows for Server (Help → Server Help).
+     The format is XLP; see nextbsd/apps-help's README. -->
+<document>
+<header>
+  <title>Server Help</title>
+</header>
+
+<chapter id="connecting" name="Your computers" src="connecting.xlp" keywords="sidebar bonjour network connect password root key sign in nextbsd">
+  <section id="advanced" name="Advanced, Terminal and Files" src="advanced.xlp" keywords="advanced terminal shell files sftp serveradmin"/>
+</chapter>
+<chapter id="overview" name="Overview" src="overview.xlp" keywords="processor memory storage health"/>
+<chapter id="users" name="Users" src="users.xlp" keywords="accounts share directory space quota administrator password"/>
+<chapter id="updates" name="Updates" src="updates.xlp" keywords="update version restart boot environment"/>
+<chapter id="storage" name="Storage" src="storage.xlp" keywords="pool disk mirror raid-z scrub errors"/>
+<chapter id="jails" name="Jails" src="jails.xlp" keywords="jail freebsd base system nginx local bonjour">
+  <section id="moving-jails" name="Moving and cloning jails" src="moving.xlp" keywords="move clone copy computer"/>
+</chapter>
+<chapter id="logs" name="Logs and crash dumps" src="logs.xlp" keywords="logs crash dump panic netdump events"/>
+</document>

@@ -1,0 +1,1408 @@
+/*
+ * Copyright (C) 2026 Joseph Maloney <pkgdemonteam@gmail.com>
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * The sections: each loads its answers from serveradmin into the cache,
+ * and renders from the cache. Changes run one serveradmin subcommand and
+ * reload. The wording follows the decisions on nextbsd/nextbsd#654.
+ */
+
+#import "SVController.h"
+
+#define	O(x)	[[sender cell] representedObject]
+
+static NSString *
+S(id v)
+{
+	return [v isKindOfClass:[NSString class]] ? v :
+	    v == nil || v == [NSNull null] ? @"" : [v description];
+}
+
+static double
+D(id v)
+{
+	return v == nil || v == [NSNull null] ? 0 : [v doubleValue];
+}
+
+@implementation SVController (Sections)
+
+/* ---- loading ---------------------------------------------------------- */
+
+- (void)load:(NSString *)key args:(NSArray *)args for:(SVConnection *)c
+{
+	[c run:args done:^(id json, NSString *err) {
+		[self store:json key:key for:c];
+		if (err != nil)
+			[self store:err key:[key stringByAppendingString:@".error"] for:c];
+		else
+			[self store:nil key:[key stringByAppendingString:@".error"] for:c];
+		if (c == current)
+			[self render];
+	}];
+}
+
+- (void)loadSection:(NSString *)s for:(SVConnection *)c
+{
+	if ([s isEqual:@"overview"]) {
+		[c run:[NSArray arrayWithObject:@"status"] done:^(id json, NSString *err) {
+			if (json != nil) {
+				NSMutableArray *h = [cpuHistory objectForKey:[c name]];
+				[c setStatus:json];
+				if (h == nil) {
+					h = [NSMutableArray array];
+					[cpuHistory setObject:h forKey:[c name]];
+				}
+				[h addObject:[json objectForKey:@"cpu"]];
+				while ([h count] > 30)
+					[h removeObjectAtIndex:0];
+				[self store:json key:@"status" for:c];
+			}
+			if (c == current)
+				[self render];
+		}];
+		[self load:@"update" args:[NSArray arrayWithObjects:@"update",
+		    @"status", nil] for:c];
+	} else if ([s isEqual:@"users"]) {
+		[self load:@"users" args:[NSArray arrayWithObjects:@"users", @"list",
+		    nil] for:c];
+		[self load:@"directory" args:[NSArray arrayWithObjects:@"directory",
+		    @"status", nil] for:c];
+		[self load:@"servers" args:[NSArray arrayWithObjects:@"directory",
+		    @"servers", nil] for:c];
+	} else if ([s isEqual:@"software"]) {
+		[self load:@"update" args:[NSArray arrayWithObjects:@"update",
+		    @"status", nil] for:c];
+	} else if ([s isEqual:@"storage"]) {
+		[self load:@"pools" args:[NSArray arrayWithObjects:@"pool", @"list",
+		    nil] for:c];
+		[self load:@"disks" args:[NSArray arrayWithObjects:@"disk", @"list",
+		    nil] for:c];
+	} else if ([s isEqual:@"jails"]) {
+		[self load:@"jailbase" args:[NSArray arrayWithObjects:@"jailbase",
+		    @"status", nil] for:c];
+		[self load:@"jails" args:[NSArray arrayWithObjects:@"jail", @"list",
+		    nil] for:c];
+	} else if ([s isEqual:@"logs"]) {
+		[self load:@"crash" args:[NSArray arrayWithObjects:@"crashdumps",
+		    @"status", nil] for:c];
+		[self load:@"dumps" args:[NSArray arrayWithObjects:@"crashdumps",
+		    @"list", nil] for:c];
+		[self load:@"sessions" args:[NSArray arrayWithObjects:@"log",
+		    @"sessions", nil] for:c];
+		[self load:@"recent" args:logSearch != nil ?
+		    [NSArray arrayWithObjects:@"log", @"search", logSearch, nil] :
+		    [NSArray arrayWithObjects:@"log", @"recent", @"60", nil] for:c];
+	}
+}
+
+- (void)errorLine:(SVPage *)p key:(NSString *)key
+{
+	NSString *e = [self cached:[key stringByAppendingString:@".error"]];
+
+	if (e != nil)
+		[p note:e];
+}
+
+/* ---- Overview ---------------------------------------------------------- */
+
+- (void)renderOverview:(SVPage *)p
+{
+	NSDictionary *st = [self cached:@"status"];
+	NSDictionary *main = nil, *eth;
+	NSEnumerator *e;
+	NSDictionary *pool;
+	NSArray *h = [cpuHistory objectForKey:[current name]];
+	NSMutableString *spark = [NSMutableString string];
+	NSString *dots[] = { @"▁", @"▂", @"▃", @"▄", @"▅", @"▆", @"▇", @"█" };
+
+	[p title:[self displayName:current]];
+	if (st == nil) {
+		[p note:@"Loading…"];
+		return;
+	}
+	[p note:[NSString stringWithFormat:@"%@ · %@ · NextBSD %@ (%@)",
+	    [current isLocal] ? S([st objectForKey:@"hostname"]) : [current host],
+	    S([st objectForKey:@"model"]), S([st objectForKey:@"version"]),
+	    S([st objectForKey:@"build"])]];
+	[p space:6];
+
+	[p beginCard:@"Processor"];
+	e = [h objectEnumerator];
+	{
+		id v;
+		while ((v = [e nextObject]) != nil) {
+			int i = (int)(D(v) / 12.5);
+			[spark appendString:dots[i < 0 ? 0 : i > 7 ? 7 : i]];
+		}
+	}
+	[p text:[NSString stringWithFormat:@"%@%%  ·  %@ processors",
+	    S([st objectForKey:@"cpu"]), S([st objectForKey:@"cpus"])]];
+	if ([spark length])
+		[p note:[NSString stringWithFormat:@"%@   (the last few minutes)", spark]];
+	[p endCard];
+
+	[p beginCard:@"Memory"];
+	[p bar:D([st objectForKey:@"memory_used"]) / MAX(1, D([st objectForKey:
+	    @"memory"])) label:[NSString stringWithFormat:@"%@ in use of %@",
+	    SVBytes(D([st objectForKey:@"memory_used"])),
+	    SVBytes(D([st objectForKey:@"memory"]))]];
+	[p endCard];
+
+	e = [[st objectForKey:@"pools"] objectEnumerator];
+	while ((pool = [e nextObject]) != nil)
+		if ([[pool objectForKey:@"main"] boolValue])
+			main = pool;
+	[p beginCard:main ? [NSString stringWithFormat:@"Storage · pool %@",
+	    S([main objectForKey:@"name"])] : @"Storage"];
+	if (main != nil)
+		[p bar:D([main objectForKey:@"used"]) / MAX(1, D([main objectForKey:
+		    @"size"])) label:[NSString stringWithFormat:@"%@ free of %@ · %@",
+		    SVBytes(D([main objectForKey:@"free"])),
+		    SVBytes(D([main objectForKey:@"size"])),
+		    [[main objectForKey:@"health"] isEqual:@"ONLINE"] ? @"Healthy" :
+		    S([main objectForKey:@"health"])]];
+	[p endCard];
+
+	[p beginCard:@"Accounts"];
+	{
+		NSString *role = S([st objectForKey:@"accounts"]);
+		[p text:[role isEqual:@"server"] ? @"Shares its accounts with other "
+		    "computers" : [role isEqual:@"client"] ? @"Uses another "
+		    "computer's accounts" : @"Its own accounts"];
+	}
+	[p endCard];
+
+	[p beginCard:@"Jails"];
+	eth = [st objectForKey:@"ethernet"];
+	if (![eth isKindOfClass:[NSDictionary class]] ||
+	    ![[eth objectForKey:@"connected"] boolValue])
+		[p text:@"Not supported: no connected Ethernet"];
+	else
+		[p text:[NSString stringWithFormat:@"%@ jail%@",
+		    S([st objectForKey:@"jails"]),
+		    D([st objectForKey:@"jails"]) == 1 ? @"" : @"s"]];
+	[p endCard];
+	if (advanced)
+		[p note:[NSString stringWithFormat:@"FreeBSD %@ · %@ · up %.0f hours",
+		    S([st objectForKey:@"freebsd"]), S([st objectForKey:@"arch"]),
+		    D([st objectForKey:@"uptime"]) / 3600]];
+}
+
+/* ---- Users ------------------------------------------------------------- */
+
+- (void)renderUsers:(SVPage *)p
+{
+	NSDictionary *dir = [self cached:@"directory"], *ul = [self cached:@"users"];
+	NSString *role = S([dir objectForKey:@"role"]);
+	NSEnumerator *e;
+	NSDictionary *u;
+
+	[p title:@"Users"];
+	[self errorLine:p key:@"users"];
+	if ([role isEqual:@"server"]) {
+		[p beginCard:@"Shares its accounts"];
+		[p text:@"These people can sign in on any NextBSD computer that uses "
+		    "this computer's accounts, and find the same home folder there."];
+		[p buttons:[NSArray arrayWithObject:SVButton(@"Stop Sharing Accounts…",
+		    self, @selector(dirDemote:), nil)]];
+		[p endCard];
+	} else if ([role isEqual:@"client"]) {
+		[p beginCard:[NSString stringWithFormat:@"Uses %@'s accounts",
+		    S([dir objectForKey:@"server"])]];
+		[p text:@"People with an account there can sign in here, with their "
+		    "home folder from there. Accounts are added and changed there."];
+		[p buttons:[NSArray arrayWithObject:SVButton(@"Stop Using Them…",
+		    self, @selector(dirLeave:), nil)]];
+		[p endCard];
+	} else if (dir != nil) {
+		NSArray *servers = [[self cached:@"servers"] objectForKey:@"servers"];
+		NSMutableArray *bs = [NSMutableArray arrayWithObject:
+		    SVButton(@"Share This Computer's Accounts…", self,
+		    @selector(dirPromote:), nil)];
+
+		[p beginCard:@"Accounts"];
+		[p text:@"Right now only the people with an account here can sign "
+		    "in. Another NextBSD computer can use these accounts, or this "
+		    "one can use another's."];
+		e = [servers objectEnumerator];
+		while ((u = [e nextObject]) != nil)
+			[bs addObject:SVButton([NSString stringWithFormat:@"Use %@'s "
+			    "Accounts…", [[S([u objectForKey:@"host"])
+			    componentsSeparatedByString:@"."] objectAtIndex:0]], self,
+			    @selector(dirJoin:), [u objectForKey:@"host"])];
+		[p buttons:bs];
+		[p endCard];
+	}
+	if (ul == nil) {
+		[p note:@"Loading…"];
+		return;
+	}
+	[p heading:@"Accounts"];
+	if (![role isEqual:@"client"])
+		[p buttons:[NSArray arrayWithObject:SVButton(@"Add User…", self,
+		    @selector(addUser:), nil)]];
+	e = [[ul objectForKey:@"users"] objectEnumerator];
+	while ((u = [e nextObject]) != nil) {
+		NSString *name = S([u objectForKey:@"name"]);
+		double used = D([u objectForKey:@"used"]), q = D([u objectForKey:@"quota"]);
+		NSString *space = [u objectForKey:@"used"] == [NSNull null] ? @"" :
+		    q > 0 ? [NSString stringWithFormat:@"%@ of %@", SVBytes(used),
+		    SVBytes(q)] : [NSString stringWithFormat:@"%@ · no limit",
+		    SVBytes(used)];
+		NSMutableArray *bs = [NSMutableArray array];
+
+		if ([u objectForKey:@"used"] != [NSNull null])
+			[bs addObject:SVButton(@"Limit Space…", self,
+			    @selector(quota:), u)];
+		[bs addObject:SVCheck(@"Administrator", [[u objectForKey:@"admin"]
+		    boolValue], self, @selector(toggleAdmin:), name)];
+		[bs addObject:SVButton(@"Password…", self, @selector(password:), name)];
+		[bs addObject:SVButton(@"Delete…", self, @selector(deleteUser:), name)];
+		[p row:[NSString stringWithFormat:@"%@ (%@)",
+		    S([u objectForKey:@"full_name"]), name]
+		    detail:[NSString stringWithFormat:@"%@%@",
+		    advanced ? [S([u objectForKey:@"home"]) stringByAppendingString:
+		    @" · "] : @"", space] buttons:bs];
+	}
+}
+
+- (void)dirPromote:(id)sender
+{
+	if (SVConfirm(@"Share this computer's accounts?", @"Other NextBSD "
+	    "computers on this network can then use them. Home folders stay "
+	    "here and are shared from here.", @"Share Accounts"))
+		[self change:[NSArray arrayWithObjects:@"directory", @"promote", nil]
+		    on:current busy:@"Sharing accounts"];
+}
+
+- (void)dirDemote:(id)sender
+{
+	if (SVConfirm(@"Stop sharing accounts?", @"Computers that use these "
+	    "accounts won't be able to sign people in with them.", @"Stop Sharing"))
+		[self change:[NSArray arrayWithObjects:@"directory", @"demote", nil]
+		    on:current busy:@"Stopping"];
+}
+
+- (void)dirLeave:(id)sender
+{
+	if (SVConfirm(@"Stop using these accounts?", @"Only accounts on this "
+	    "computer will be able to sign in here.", @"Stop Using Them"))
+		[self change:[NSArray arrayWithObjects:@"directory", @"leave", nil]
+		    on:current busy:@"Stopping"];
+}
+
+- (void)dirJoin:(id)sender
+{
+	NSString *h = O(sender);
+
+	if (SVConfirm([NSString stringWithFormat:@"Use %@'s accounts?", h],
+	    @"People with an account there can then sign in here, with their "
+	    "home folder from there.", @"Use Them"))
+		[self change:[NSArray arrayWithObjects:@"directory", @"join", h, nil]
+		    on:current busy:@"Joining"];
+}
+
+- (void)addUser:(id)sender
+{
+	SVForm *f = [[[SVForm alloc] initWithTitle:@"Add a User" text:nil]
+	    autorelease];
+	NSTextField *full = [f field:@"Full name" value:@"" secure:NO];
+	NSTextField *acct = [f field:@"Account name" value:@"" secure:NO];
+	NSButton *adm = [f check:@"Can administer this computer" on:NO];
+	NSTextField *pw = [f field:@"Password (optional)" value:@"" secure:YES];
+	NSString *name, *pass;
+
+	if (![f runWithButton:@"Add User"])
+		return;
+	name = [[acct stringValue] lowercaseString];
+	pass = [pw stringValue];
+	[self change:[NSArray arrayWithObjects:@"users", @"add", name,
+	    [full stringValue], [adm state] == NSOnState ? @"--admin" : nil, nil]
+	    on:current busy:@"Adding the account" then:^(id json) {
+		if ([pass length])
+			[current run:[NSArray arrayWithObjects:@"users", @"password",
+			    name, nil] input:[[pass stringByAppendingString:@"\n"]
+			    dataUsingEncoding:NSUTF8StringEncoding]
+			    done:^(id j, NSString *err) {
+				if (err)
+					SVInform(@"Password", err);
+			}];
+	}];
+}
+
+- (void)password:(id)sender
+{
+	NSString *name = O(sender);
+	SVForm *f = [[[SVForm alloc] initWithTitle:[NSString stringWithFormat:
+	    @"New password for %@", name] text:nil] autorelease];
+	NSTextField *pw = [f field:@"Password" value:@"" secure:YES];
+
+	if (![f runWithButton:@"Set Password"])
+		return;
+	[self setBusy:@"Setting the password" for:current];
+	[current run:[NSArray arrayWithObjects:@"users", @"password", name, nil]
+	    input:[[[pw stringValue] stringByAppendingString:@"\n"]
+	    dataUsingEncoding:NSUTF8StringEncoding] done:^(id json, NSString *err) {
+		[self setBusy:nil for:current];
+		if (err)
+			SVInform(@"Password", err);
+	}];
+}
+
+- (void)toggleAdmin:(id)sender
+{
+	[self change:[NSArray arrayWithObjects:@"users", @"admin", O(sender),
+	    [(NSButton *)sender state] == NSOnState ? @"on" : @"off", nil] on:current
+	    busy:@"Changing"];
+}
+
+- (void)deleteUser:(id)sender
+{
+	if (SVConfirm([NSString stringWithFormat:@"Delete %@?", O(sender)],
+	    @"The account and its home folder are removed.", @"Delete"))
+		[self change:[NSArray arrayWithObjects:@"users", @"remove",
+		    O(sender), nil] on:current busy:@"Deleting the account"];
+}
+
+- (void)quota:(id)sender
+{
+	NSDictionary *u = O(sender);
+	NSArray *items = [NSArray arrayWithObjects:@"No limit", @"10 GB",
+	    @"50 GB", @"100 GB", @"250 GB", @"500 GB", @"1 TB", nil];
+	NSArray *vals = [NSArray arrayWithObjects:@"none", @"10G", @"50G",
+	    @"100G", @"250G", @"500G", @"1T", nil];
+	SVForm *f = [[[SVForm alloc] initWithTitle:[NSString stringWithFormat:
+	    @"Space for %@", S([u objectForKey:@"name"])] text:[NSString
+	    stringWithFormat:@"Using %@ now. When the limit is reached, saving "
+	    "new files fails until something is deleted. Nobody else is "
+	    "affected.", SVBytes(D([u objectForKey:@"used"]))]] autorelease];
+	NSPopUpButton *pop = [f popup:@"Can use up to" items:items];
+
+	if (![f runWithButton:@"Set"])
+		return;
+	[self change:[NSArray arrayWithObjects:@"quota", @"set",
+	    [u objectForKey:@"name"], [vals objectAtIndex:
+	    [pop indexOfSelectedItem]], nil] on:current busy:@"Setting the limit"];
+}
+
+/* ---- Updates ----------------------------------------------------------- */
+
+- (void)renderUpdates:(SVPage *)p
+{
+	NSDictionary *u = [self cached:@"update"], *st = [current status];
+	NSString *state = S([u objectForKey:@"state"]), *job = S([u objectForKey:@"job"]);
+	NSEnumerator *e;
+	NSDictionary *v;
+
+	[p title:@"Updates"];
+	[self errorLine:p key:@"update"];
+	if (u == nil) {
+		[p note:@"Loading…"];
+		return;
+	}
+	[p beginCard:[NSString stringWithFormat:@"NextBSD on %@",
+	    [current isLocal] ? @"this computer" : [current name]]];
+	if ([state isEqual:@"running"]) {
+		[p text:[job isEqual:@"check"] ? @"Checking for updates…" :
+		    [job isEqual:@"download"] ? @"Downloading…" : @"Installing…"];
+		if (D([u objectForKey:@"total"]) > 0)
+			[p bar:D([u objectForKey:@"done"]) / D([u objectForKey:@"total"])
+			    label:S([u objectForKey:@"line"])];
+		if (![job isEqual:@"install"])
+			[p buttons:[NSArray arrayWithObject:SVButton(@"Cancel", self,
+			    @selector(updateDo:), @"cancel")]];
+	} else if ([[u objectForKey:@"restart"] isEqual:@"pending"]) {
+		[p text:[NSString stringWithFormat:@"Restart to finish: NextBSD %@ "
+		    "starts after the restart.", S([u objectForKey:@"restart_version"])]];
+		[p buttons:[NSArray arrayWithObject:SVButton(@"Restart Now…", self,
+		    @selector(updateRestart:), nil)]];
+	} else if ([job isEqual:@"download"] && [state isEqual:@"done"]) {
+		[p text:[NSString stringWithFormat:@"NextBSD %@ is ready to "
+		    "install. It installs as a new version beside this one.",
+		    S([u objectForKey:@"available"])]];
+		[p buttons:[NSArray arrayWithObject:SVButton(@"Install Now…", self,
+		    @selector(updateInstall:), nil)]];
+	} else if ([[u objectForKey:@"pending"] boolValue]) {
+		[p text:[NSString stringWithFormat:@"NextBSD %@ · %@ · replaces all "
+		    "of NextBSD at once. Needs a restart.",
+		    S([u objectForKey:@"available"]), SVBytes(D([u objectForKey:@"size"]))]];
+		[p buttons:[NSArray arrayWithObject:SVButton(@"Download", self,
+		    @selector(updateDo:), @"download")]];
+	} else {
+		[p text:[NSString stringWithFormat:@"NextBSD %@-%@",
+		    S([st objectForKey:@"version"]), S([st objectForKey:@"build"])]];
+		[p note:[job isEqual:@"check"] && [state isEqual:@"done"] ?
+		    @"NextBSD is up to date." : [state isEqual:@"failed"] ?
+		    @"The last check couldn't reach the update server." :
+		    @"Server only checks when you ask."];
+		[p buttons:[NSArray arrayWithObject:SVButton(@"Check for Updates",
+		    self, @selector(updateDo:), @"check")]];
+	}
+	[p endCard];
+
+	[p heading:@"Installed Versions"];
+	[p note:@"Every update goes into a new version, and the one you're using "
+	    "isn't touched until you restart. If something is wrong after an "
+	    "update, restart into the version before it."];
+	e = [[u objectForKey:@"versions"] objectEnumerator];
+	while ((v = [e nextObject]) != nil) {
+		NSString *n = S([v objectForKey:@"name"]);
+		BOOL run = [[v objectForKey:@"running"] boolValue];
+		BOOL next = [[v objectForKey:@"next"] boolValue];
+		NSMutableArray *bs = [NSMutableArray array];
+		NSString *tags = run && next ? @"Running" : run ? @"Running" :
+		    next ? @"Starts next" : @"";
+
+		if (!next)
+			[bs addObject:SVButton(@"Restart Into…", self,
+			    @selector(versionStart:), n)];
+		if (!run && !next)
+			[bs addObject:SVButton(@"Remove…", self,
+			    @selector(versionRemove:), n)];
+		[p row:[@"NextBSD " stringByAppendingString:n] detail:
+		    [tags length] ? tags : nil buttons:bs];
+	}
+	{
+		NSPopUpButton *keep = [[[NSPopUpButton alloc] initWithFrame:
+		    NSMakeRect(0, 0, 70, 24) pullsDown:NO] autorelease];
+		int k = [[u objectForKey:@"keep"] intValue];
+		[keep addItemsWithTitles:[NSArray arrayWithObjects:@"2", @"3", @"4",
+		    @"5", @"10", nil]];
+		[keep selectItemWithTitle:[NSString stringWithFormat:@"%d", k]];
+		[keep setTarget:self];
+		[keep setAction:@selector(keepChanged:)];
+		[p row:@"An update keeps" detail:nil buttons:
+		    [NSArray arrayWithObject:keep]];
+	}
+	if (advanced)
+		[p note:@"pkg update && pkg upgrade -n · pkg upgrade -F · bectl "
+		    "list -H · bectl activate · bectl destroy -o, through "
+		    "SettingsHelper's Update operations"];
+}
+
+- (void)updateDo:(id)sender
+{
+	NSString *what = O(sender);
+
+	[self change:[NSArray arrayWithObjects:@"update", what, nil] on:current
+	    busy:nil then:^(id j) {
+		[self loadSection:@"software" for:current];
+	}];
+}
+
+- (void)updateInstall:(id)sender
+{
+	if (SVConfirm(@"Install the update?", @"It installs as a new version; "
+	    "the one running now stays in Installed Versions.", @"Install Now"))
+		[self change:[NSArray arrayWithObjects:@"update", @"install", nil]
+		    on:current busy:nil];
+}
+
+- (void)updateRestart:(id)sender
+{
+	if (SVConfirm(@"Restart now?", @"Anyone signed in there is told first.",
+	    @"Restart Now"))
+		[self change:[NSArray arrayWithObjects:@"update", @"restart", nil]
+		    on:current busy:@"Restarting"];
+}
+
+- (void)versionStart:(id)sender
+{
+	if (SVConfirm([NSString stringWithFormat:@"Restart into NextBSD %@?",
+	    O(sender)], @"The computer restarts now and keeps starting that "
+	    "version until you choose another.", @"Restart"))
+		[self change:[NSArray arrayWithObjects:@"update", @"start-version",
+		    O(sender), nil] on:current busy:@"Restarting"];
+}
+
+- (void)versionRemove:(id)sender
+{
+	if (SVConfirm([NSString stringWithFormat:@"Remove NextBSD %@?",
+	    O(sender)], @"You won't be able to restart into it again. Files and "
+	    "settings aren't affected.", @"Remove"))
+		[self change:[NSArray arrayWithObjects:@"update", @"remove-version",
+		    O(sender), nil] on:current busy:@"Removing"];
+}
+
+- (void)keepChanged:(id)sender
+{
+	[self change:[NSArray arrayWithObjects:@"update", @"keep",
+	    [sender titleOfSelectedItem], nil] on:current busy:nil];
+}
+
+/* ---- Storage ----------------------------------------------------------- */
+
+- (void)renderStorage:(SVPage *)p
+{
+	NSDictionary *pl = [self cached:@"pools"];
+	NSArray *disks = [[self cached:@"disks"] objectForKey:@"disks"];
+	NSEnumerator *e, *g, *d;
+	NSDictionary *pool, *grp, *dk;
+
+	[p title:@"Storage"];
+	[self errorLine:p key:@"pools"];
+	if (pl == nil) {
+		[p note:@"Loading…"];
+		return;
+	}
+	e = [[pl objectForKey:@"pools"] objectEnumerator];
+	while ((pool = [e nextObject]) != nil) {
+		NSString *name = S([pool objectForKey:@"name"]);
+		BOOL main = [[pool objectForKey:@"main"] boolValue];
+		BOOL scrubbing = [[pool objectForKey:@"scrubbing"] boolValue];
+		NSString *scan = S([pool objectForKey:@"scan"]);
+
+		[p beginCard:[NSString stringWithFormat:@"%@%@  ·  %@", name,
+		    main ? @" (NextBSD and your files)" : @"",
+		    [[pool objectForKey:@"health"] isEqual:@"ONLINE"] ? @"Healthy" :
+		    S([pool objectForKey:@"health"])]];
+		[p bar:D([pool objectForKey:@"used"]) / MAX(1, D([pool objectForKey:
+		    @"size"])) label:[NSString stringWithFormat:@"%@ used of %@",
+		    SVBytes(D([pool objectForKey:@"used"])),
+		    SVBytes(D([pool objectForKey:@"size"]))]];
+		g = [[pool objectForKey:@"groups"] objectEnumerator];
+		while ((grp = [g nextObject]) != nil) {
+			NSString *lay = S([grp objectForKey:@"layout"]);
+			NSUInteger nd = [[grp objectForKey:@"disks"] count];
+			[p text:[lay isEqual:@"mirror"] ? @"Mirror: every disk holds "
+			    "the same data; any one can fail." : [lay isEqual:@"raidz"] ?
+			    @"RAID-Z: spread over the disks with parity; any one can fail." :
+			    nd == 1 ? @"One disk: no spare copy." : @"Disks"];
+			d = [[grp objectForKey:@"disks"] objectEnumerator];
+			while ((dk = [d nextObject]) != nil)
+				[p note:[NSString stringWithFormat:@"    %@  ·  %@  ·  %@",
+				    S([dk objectForKey:@"disk"]),
+				    SVBytes(D([dk objectForKey:@"size"])),
+				    [[dk objectForKey:@"state"] isEqual:@"ONLINE"] ?
+				    @"Healthy" : S([dk objectForKey:@"state"])]];
+		}
+		if (scrubbing)
+			[p note:@"Checking every block for errors… you can keep working."];
+		else
+			[p note:[self scanText:scan]];
+		[p buttons:[NSArray arrayWithObjects:
+		    scrubbing ? SVButton(@"Stop", self, @selector(scrubStop:), name) :
+		    SVButton(@"Check for Errors", self, @selector(scrub:), name),
+		    SVButton(@"Add Disks…", self, @selector(addDisks:), pool), nil]];
+		[p endCard];
+	}
+	[p heading:@"Disks not in use"];
+	if ([disks count] == 0)
+		[p note:@"Every disk is in a pool. Plug in a disk to add it to a "
+		    "pool or make a new one."];
+	e = [disks objectEnumerator];
+	while ((dk = [e nextObject]) != nil)
+		[p row:S([dk objectForKey:@"name"]) detail:[NSString stringWithFormat:
+		    @"%@ %@", SVBytes(D([dk objectForKey:@"size"])),
+		    S([dk objectForKey:@"description"])] buttons:nil];
+	if ([disks count])
+		[p buttons:[NSArray arrayWithObject:SVButton(@"New Pool…", self,
+		    @selector(newPool:), nil)]];
+	if (advanced)
+		[p note:@"zpool status · zpool scrub · zpool create · zpool add · "
+		    "zpool attach, through serveradmin pool"];
+}
+
+/* zpool's "scrub repaired 0B in 00:00:01 with 0 errors on Sat Nov 28
+ * 03:24:43 2026" in plain words. */
+- (NSString *)scanText:(NSString *)scan
+{
+	NSRange on = [scan rangeOfString:@" on "], with = [scan rangeOfString:@"with "];
+	NSString *when, *errs;
+
+	if (![scan length])
+		return @"Never checked for errors.";
+	if (![scan hasPrefix:@"scrub repaired"] || on.location == NSNotFound ||
+	    with.location == NSNotFound)
+		return [@"Last check: " stringByAppendingString:scan];
+	when = [scan substringFromIndex:on.location + 4];
+	errs = [[[scan substringFromIndex:with.location + 5]
+	    componentsSeparatedByString:@" "] objectAtIndex:0];
+	return [NSString stringWithFormat:@"Last checked for errors %@ · %@",
+	    when, [errs isEqual:@"0"] ? @"none found" : [NSString
+	    stringWithFormat:@"%@ found and repaired", errs]];
+}
+
+- (void)scrub:(id)sender
+{
+	[self change:[NSArray arrayWithObjects:@"pool", @"scrub", O(sender), nil]
+	    on:current busy:nil];
+}
+
+- (void)scrubStop:(id)sender
+{
+	[self change:[NSArray arrayWithObjects:@"pool", @"scrub-stop", O(sender),
+	    nil] on:current busy:nil];
+}
+
+/* Pick disks and a layout; YES with them filled in. */
+- (BOOL)pickDisks:(NSString *)title text:(NSString *)text name:(NSString **)name
+	  layouts:(NSArray *)layouts layout:(NSString **)layout
+	    disks:(NSMutableArray *)out
+{
+	NSArray *disks = [[self cached:@"disks"] objectForKey:@"disks"];
+	SVForm *f = [[[SVForm alloc] initWithTitle:title text:text] autorelease];
+	NSTextField *nf = name ? [f field:@"Name" value:@"data" secure:NO] : nil;
+	NSMutableArray *checks = [NSMutableArray array];
+	NSEnumerator *e = [disks objectEnumerator];
+	NSDictionary *d;
+	NSPopUpButton *lp;
+	NSArray *titles = [NSArray arrayWithObjects:@"One disk", @"Mirror (any "
+	    "one disk can fail)", @"RAID-Z (3 or more disks; any one can fail)",
+	    @"Add the space (no spare copy)", @"Make it a mirror", nil];
+	NSArray *keys = [NSArray arrayWithObjects:@"single", @"mirror", @"raidz",
+	    @"stripe", @"attach", nil];
+	NSMutableArray *shown = [NSMutableArray array];
+
+	while ((d = [e nextObject]) != nil)
+		[checks addObject:[f check:[NSString stringWithFormat:@"%@  ·  %@",
+		    S([d objectForKey:@"name"]), SVBytes(D([d objectForKey:@"size"]))]
+		    on:YES]];
+	e = [layouts objectEnumerator];
+	while ((d = [e nextObject]) != nil)
+		[shown addObject:[titles objectAtIndex:[keys indexOfObject:d]]];
+	lp = [f popup:@"How" items:shown];
+	[f note:@"Everything on the disks you pick is erased."];
+	if (![f runWithButton:name ? @"Create Pool" : @"Add Disks"])
+		return NO;
+	for (NSUInteger i = 0; i < [checks count]; i++)
+		if ([(NSButton *)[checks objectAtIndex:i] state] == NSOnState)
+			[out addObject:[[disks objectAtIndex:i] objectForKey:@"name"]];
+	*layout = [layouts objectAtIndex:[lp indexOfSelectedItem]];
+	if (name)
+		*name = [nf stringValue];
+	return [out count] > 0;
+}
+
+- (void)newPool:(id)sender
+{
+	NSString *name = nil, *layout = nil;
+	NSMutableArray *disks = [NSMutableArray array];
+	NSMutableArray *args;
+
+	if (![self pickDisks:@"New Pool" text:nil name:&name layouts:
+	    [NSArray arrayWithObjects:@"mirror", @"single", @"raidz", nil]
+	    layout:&layout disks:disks])
+		return;
+	args = [NSMutableArray arrayWithObjects:@"pool", @"create", name, layout, nil];
+	[args addObjectsFromArray:disks];
+	[self change:args on:current busy:@"Creating the pool"];
+}
+
+- (void)addDisks:(id)sender
+{
+	NSDictionary *pool = O(sender);
+	NSArray *groups = [pool objectForKey:@"groups"];
+	NSString *layout = nil, *name = S([pool objectForKey:@"name"]);
+	NSMutableArray *disks = [NSMutableArray array], *args;
+	BOOL oneDisk = [groups count] == 1 && [[[groups objectAtIndex:0]
+	    objectForKey:@"disks"] count] == 1;
+	NSString *now = [groups count] ? S([[groups objectAtIndex:0]
+	    objectForKey:@"layout"]) : @"single";
+
+	if ([[[self cached:@"disks"] objectForKey:@"disks"] count] == 0) {
+		SVInform(@"Add Disks", @"There are no disks that aren't in use.");
+		return;
+	}
+	if (![self pickDisks:[NSString stringWithFormat:@"Add Disks to %@", name]
+	    text:@"Nothing already on the pool moves or stops." name:NULL
+	    layouts:oneDisk ? [NSArray arrayWithObjects:@"attach", @"stripe", nil] :
+	    [NSArray arrayWithObject:now] layout:&layout disks:disks])
+		return;
+	if ([layout isEqual:@"attach"]) {
+		NSDictionary *d0 = [[[groups objectAtIndex:0] objectForKey:@"disks"]
+		    objectAtIndex:0];
+		args = [NSMutableArray arrayWithObjects:@"pool", @"attach", name,
+		    [d0 objectForKey:@"disk"], [disks objectAtIndex:0], nil];
+	} else {
+		args = [NSMutableArray arrayWithObjects:@"pool", @"add", name,
+		    [layout isEqual:@"stripe"] ? @"single" : layout, nil];
+		[args addObjectsFromArray:disks];
+	}
+	[self change:args on:current busy:@"Adding the disks"];
+}
+
+/* ---- Jails ------------------------------------------------------------- */
+
+- (void)renderJails:(SVPage *)p
+{
+	NSDictionary *jb = [self cached:@"jailbase"], *jl = [self cached:@"jails"];
+	NSDictionary *base, *j;
+	NSEnumerator *e;
+
+	[p title:@"Jails"];
+	[self errorLine:p key:@"jailbase"];
+	if (jb == nil) {
+		[p note:@"Loading…"];
+		return;
+	}
+	if (![[jb objectForKey:@"wired"] boolValue]) {
+		[p heading:@"Jails are not supported on this system"];
+		[p text:[NSString stringWithFormat:@"%@ has no connected Ethernet. "
+		    "Jails join your network over a wired connection; Wi-Fi can't "
+		    "be shared with them.", [self displayName:current]]];
+		[p note:@"Plug in an Ethernet cable to use jails here."];
+		return;
+	}
+	base = [jb objectForKey:@"base"];
+	if (![base isKindOfClass:[NSDictionary class]]) {
+		[p heading:@"Set up the base system first"];
+		[p text:[NSString stringWithFormat:@"Every jail here shares one "
+		    "FreeBSD base system: %@, the release NextBSD is built from. "
+		    "You upgrade it in one place later, and every jail follows.",
+		    S([jb objectForKey:@"release"])]];
+		[p note:@"Installs FreeBSD's base system from its packages "
+		    "(pkgbase). It takes a few minutes."];
+		[p buttons:[NSArray arrayWithObject:SVButton(@"Set Up Base System",
+		    self, @selector(baseSetup:), nil)]];
+		return;
+	}
+	[p beginCard:@"Base System"];
+	[p text:[NSString stringWithFormat:@"FreeBSD %@ · shared by %lu jail%@",
+	    S([base objectForKey:@"version"]),
+	    (unsigned long)[[jl objectForKey:@"jails"] count],
+	    [[jl objectForKey:@"jails"] count] == 1 ? @"" : @"s"]];
+	{
+		NSString *avail = [self cached:@"baseAvailable"];
+		NSMutableArray *bs = [NSMutableArray array];
+		if ([avail length]) {
+			[p note:[NSString stringWithFormat:@"FreeBSD %@ is available.",
+			    avail]];
+			[bs addObject:SVButton(@"Upgrade…", self,
+			    @selector(baseUpgrade:), nil)];
+		} else
+			[bs addObject:SVButton(@"Check for Upgrade", self,
+			    @selector(baseCheck:), nil)];
+		if ([[base objectForKey:@"can_revert"] boolValue])
+			[bs addObject:SVButton(@"Go Back…", self,
+			    @selector(baseRevert:), nil)];
+		[p buttons:bs];
+	}
+	if (advanced)
+		[p note:@"<pool>/jails/base, mounted read-only into each jail "
+		    "(nullfs); pkg -r upgrade"];
+	[p endCard];
+
+	[p buttons:[NSArray arrayWithObject:SVButton(@"+ Create Jail…", self,
+	    @selector(createJail:), nil)]];
+	if ([[jl objectForKey:@"jails"] count] == 0)
+		[p note:@"No jails yet. A jail is a separate FreeBSD system on this "
+		    "computer, with its own name on the network: install nginx in "
+		    "a jail named nginx and open http://nginx.local."];
+	e = [[jl objectForKey:@"jails"] objectEnumerator];
+	while ((j = [e nextObject]) != nil) {
+		NSString *n = S([j objectForKey:@"name"]);
+		BOOL run = [[j objectForKey:@"running"] boolValue];
+		NSMutableArray *bs = [NSMutableArray array];
+		NSString *detail = [NSString stringWithFormat:@"%@  ·  FreeBSD %@%@",
+		    run ? @"Running" : @"Stopped", S([j objectForKey:@"release"]),
+		    advanced && run ? [NSString stringWithFormat:@"  ·  %@ · JID %@",
+		    S([j objectForKey:@"address"]), S([j objectForKey:@"jid"])] : @""];
+
+		if (run) {
+			[bs addObject:SVButton(@"Stop", self, @selector(jailStop:), n)];
+			[bs addObject:SVButton(@"Restart", self, @selector(jailRestart:), n)];
+			[bs addObject:SVButton(@"Console", self, @selector(jailConsole:), n)];
+		} else
+			[bs addObject:SVButton(@"Start", self, @selector(jailStart:), n)];
+		[bs addObject:SVButton(@"Security…", self, @selector(jailSecurity:), j)];
+		[bs addObject:SVButton(@"Move or Clone…", self,
+		    @selector(jailMove:), j)];
+		[bs addObject:SVButton(@"Delete…", self, @selector(jailDelete:), n)];
+		[p row:[n stringByAppendingString:@".local"] detail:detail buttons:bs];
+	}
+	e = [[jl objectForKey:@"unmanaged"] objectEnumerator];
+	while ((j = [e nextObject]) != nil)
+		[p row:S([j objectForKey:@"name"]) detail:@"Not made by Server "
+		    "(defined in /etc/jail.conf) - limited management available"
+		    buttons:nil];
+}
+
+- (void)baseSetup:(id)sender
+{
+	[self change:[NSArray arrayWithObjects:@"jailbase", @"setup", nil]
+	    on:current busy:@"Setting up jails and installing FreeBSD (a few minutes)"];
+}
+
+- (void)baseCheck:(id)sender
+{
+	[self change:[NSArray arrayWithObjects:@"jailbase", @"check", nil]
+	    on:current busy:@"Checking" then:^(id json) {
+		NSString *a = [json objectForKey:@"available"];
+		[self store:a key:@"baseAvailable" for:current];
+		if (![a length])
+			SVInform(@"Base System", @"The base system is up to date.");
+	}];
+}
+
+- (void)baseUpgrade:(id)sender
+{
+	if (SVConfirm(@"Upgrade the base system?", @"Every jail here uses it. "
+	    "Each restarts once to switch; their own files stay as they are. "
+	    "You can go back afterwards.", @"Upgrade"))
+		[self change:[NSArray arrayWithObjects:@"jailbase", @"upgrade", nil]
+		    on:current busy:@"Upgrading the base system" then:^(id j) {
+			[self store:nil key:@"baseAvailable" for:current];
+		}];
+}
+
+- (void)baseRevert:(id)sender
+{
+	if (SVConfirm(@"Go back to the version before the upgrade?", @"Every "
+	    "jail here restarts once on it. Their own files stay as they are.",
+	    @"Go Back"))
+		[self change:[NSArray arrayWithObjects:@"jailbase", @"revert", nil]
+		    on:current busy:@"Going back"];
+}
+
+- (void)createJail:(id)sender
+{
+	SVForm *f = [[[SVForm alloc] initWithTitle:@"Create Jail" text:@"It's "
+	    "found on the network as <name>.local, with an address from your "
+	    "router: install nginx in a jail named nginx and open "
+	    "http://nginx.local."] autorelease];
+	NSTextField *nf = [f field:@"Jail Name" value:@"" secure:NO];
+	NSString *name;
+
+	for (;;) {
+		if (![f runWithButton:@"Create"])
+			return;
+		name = [[nf stringValue] lowercaseString];
+		/* The same name check serveradmin makes, before the wait. */
+		__block NSString *problem = nil;
+		__block BOOL answered = NO;
+		[current run:[NSArray arrayWithObjects:@"jail", @"name-check", name,
+		    nil] done:^(id json, NSString *err) {
+			problem = [err ? err : [[json objectForKey:@"ok"] boolValue] ?
+			    nil : [json objectForKey:@"problem"] retain];
+			answered = YES;
+		}];
+		while (!answered)
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+			    beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+		if (problem == nil)
+			break;
+		[f setMessage:[problem autorelease]];
+	}
+	[self change:[NSArray arrayWithObjects:@"jail", @"create", name, nil]
+	    on:current busy:[NSString stringWithFormat:@"Creating %@", name]];
+}
+
+- (void)jailStart:(id)sender
+{
+	[self change:[NSArray arrayWithObjects:@"jail", @"start", O(sender), nil]
+	    on:current busy:[@"Starting " stringByAppendingString:O(sender)]];
+}
+
+- (void)jailStop:(id)sender
+{
+	if (SVConfirm([NSString stringWithFormat:@"Stop %@?", O(sender)],
+	    [NSString stringWithFormat:@"Are you sure you want to stop '%@'?",
+	    O(sender)], @"Stop"))
+		[self change:[NSArray arrayWithObjects:@"jail", @"stop", O(sender),
+		    nil] on:current busy:[@"Stopping " stringByAppendingString:O(sender)]];
+}
+
+- (void)jailRestart:(id)sender
+{
+	if (SVConfirm([NSString stringWithFormat:@"Restart %@?", O(sender)],
+	    [NSString stringWithFormat:@"Are you sure you want to restart '%@'?",
+	    O(sender)], @"Restart"))
+		[self change:[NSArray arrayWithObjects:@"jail", @"restart", O(sender),
+		    nil] on:current busy:[@"Restarting " stringByAppendingString:O(sender)]];
+}
+
+- (void)jailDelete:(id)sender
+{
+	if (SVConfirm([NSString stringWithFormat:@"Delete %@?", O(sender)],
+	    [NSString stringWithFormat:@"Are you sure you want to delete '%@'? "
+	    "Its dataset is removed, with everything in it and its settings. "
+	    "This cannot be undone.", O(sender)], @"Delete"))
+		[self change:[NSArray arrayWithObjects:@"jail", @"delete", O(sender),
+		    nil] on:current busy:[@"Deleting " stringByAppendingString:O(sender)]];
+}
+
+- (void)jailSecurity:(id)sender
+{
+	NSDictionary *j = O(sender);
+	NSString *n = S([j objectForKey:@"name"]);
+	SVForm *f = [[[SVForm alloc] initWithTitle:[NSString stringWithFormat:
+	    @"Security Options · %@", n] text:nil] autorelease];
+	NSButton *raw = [f check:@"Allow Raw Sockets" on:[[j objectForKey:
+	    @"raw_sockets"] boolValue]];
+	NSButton *sysv;
+
+	[f note:@"Enables ping and other ICMP utilities inside the jail. "
+	    "Required for network diagnostics."];
+	sysv = [f check:@"Allow SysV IPC" on:[[j objectForKey:@"sysvipc"] boolValue]];
+	[f note:@"Restart the jail for changes to take effect."];
+	if (![f runWithButton:@"Save"])
+		return;
+	[current run:[NSArray arrayWithObjects:@"jail", @"security", n,
+	    @"raw_sockets", [raw state] == NSOnState ? @"on" : @"off", nil]
+	    done:^(id json, NSString *err) {
+		if (err)
+			SVInform(@"Security", err);
+	}];
+	[self change:[NSArray arrayWithObjects:@"jail", @"security", n, @"sysvipc",
+	    [sysv state] == NSOnState ? @"on" : @"off", nil] on:current busy:nil];
+}
+
+/* A shell on `c`, in Terminal: Terminal runs $SHELL, so SHELL is a small
+ * script that runs ssh with Server's own connection settings. */
+- (void)openTerminalOn:(SVConnection *)c command:(NSString *)remote
+{
+	NSMutableArray *a = [c sshArguments];
+	NSMutableString *script = [NSMutableString stringWithString:
+	    @"#!/bin/sh\n# Written by Server.app for one Terminal session.\nexec /usr/bin/ssh -t"];
+	NSString *path = [SVSupportDirectory() stringByAppendingPathComponent:
+	    [NSString stringWithFormat:@"terminal-%@.sh", [c name]]];
+	NSEnumerator *e;
+	NSString *s;
+	NSTask *t = [[NSTask new] autorelease];
+	NSMutableDictionary *env = [NSMutableDictionary dictionaryWithDictionary:
+	    [[NSProcessInfo processInfo] environment]];
+
+	[a removeObject:@"BatchMode=yes"];
+	if (remote)
+		[a addObject:remote];
+	e = [a objectEnumerator];
+	while ((s = [e nextObject]) != nil) {
+		[script appendString:@" '"];
+		[script appendString:[s stringByReplacingOccurrencesOfString:@"'"
+		    withString:@"'\\''"]];
+		[script appendString:@"'"];
+	}
+	[script appendString:@"\n"];
+	[script writeToFile:path atomically:YES encoding:NSUTF8StringEncoding
+	    error:NULL];
+	[[NSFileManager defaultManager] setAttributes:[NSDictionary
+	    dictionaryWithObject:[NSNumber numberWithShort:0700]
+	    forKey:NSFilePosixPermissions] ofItemAtPath:path error:NULL];
+	[env setObject:path forKey:@"SHELL"];
+	[t setLaunchPath:@"/System/Applications/Terminal.app/Terminal"];
+	[t setEnvironment:env];
+	NS_DURING
+		[t launch];
+	NS_HANDLER
+		SVInform(@"Terminal", @"Terminal couldn't be opened.");
+	NS_ENDHANDLER
+}
+
+- (void)jailConsole:(id)sender
+{
+	[self openTerminalOn:current command:[NSString stringWithFormat:
+	    @"/usr/sbin/jexec %@ /bin/sh -l", O(sender)]];
+}
+
+- (void)jailMove:(id)sender
+{
+	NSDictionary *j = O(sender);
+	NSString *n = S([j objectForKey:@"name"]);
+	NSArray *others = [self otherConnected];
+	NSMutableArray *names = [NSMutableArray array];
+	NSEnumerator *e = [others objectEnumerator];
+	SVConnection *c, *to;
+	SVForm *f;
+	NSPopUpButton *where, *how;
+	NSTextField *newName;
+	NSString *mode, *dest;
+	SVConnection *from = current;
+
+	while ((c = [e nextObject]) != nil)
+		[names addObject:[self displayName:c]];
+	if ([others count] == 0) {
+		SVInform(@"Move or Clone", @"Open another NextBSD computer in the "
+		    "sidebar first; jails move between computers Server is "
+		    "connected to.");
+		return;
+	}
+	f = [[[SVForm alloc] initWithTitle:[NSString stringWithFormat:
+	    @"Move or clone %@", n] text:@"Only the jail's own files and settings "
+	    "are sent, not the base system. A clone gets new SSH host keys and "
+	    "its own address."] autorelease];
+	where = [f popup:@"To" items:names];
+	how = [f popup:@"How" items:[NSArray arrayWithObjects:@"Move (keeps its "
+	    "name)", @"Clone (needs a new name)", nil]];
+	newName = [f field:@"Name of the clone" value:[n stringByAppendingString:
+	    @"-2"] secure:NO];
+	for (;;) {
+		if (![f runWithButton:@"Continue"])
+			return;
+		to = [others objectAtIndex:[where indexOfSelectedItem]];
+		mode = [how indexOfSelectedItem] == 0 ? @"move" : @"clone";
+		dest = [mode isEqual:@"move"] ? n : [[newName stringValue]
+		    lowercaseString];
+		if ([mode isEqual:@"clone"] && [dest isEqual:n]) {
+			[f setMessage:[NSString stringWithFormat:@"A clone needs a new "
+			    "name, not %@.", n]];
+			continue;
+		}
+		break;
+	}
+	/* The other computer's base must be the same FreeBSD release. */
+	[self setBusy:[NSString stringWithFormat:@"%@ %@ to %@",
+	    [mode isEqual:@"move"] ? @"Moving" : @"Cloning", n, [to name]] for:from];
+	[to run:[NSArray arrayWithObjects:@"jailbase", @"status", nil]
+	    done:^(id js, NSString *err) {
+		NSString *rel = S([j objectForKey:@"release"]);
+		NSString *theirs = S([[js objectForKey:@"base"] objectForKey:@"version"]);
+		NSRange pr = [theirs rangeOfString:@"-p"];
+
+		if (pr.location != NSNotFound)
+			theirs = [theirs substringToIndex:pr.location];
+		if (err != nil || ![[js objectForKey:@"wired"] boolValue] ||
+		    ![[js objectForKey:@"base"] isKindOfClass:[NSDictionary class]]) {
+			[self setBusy:nil for:from];
+			SVInform(@"Move or Clone", err ? err : ![[js objectForKey:
+			    @"wired"] boolValue] ? [NSString stringWithFormat:@"%@ "
+			    "has no connected Ethernet, so it can't run jails.",
+			    [to name]] : [NSString stringWithFormat:@"Set up the base "
+			    "system on %@ first (Jails).", [to name]]);
+			return;
+		}
+		if (![theirs isEqual:rel]) {
+			[self setBusy:nil for:from];
+			SVInform([NSString stringWithFormat:@"Can't move %@ to %@", n,
+			    [to name]], [NSString stringWithFormat:@"%@ runs FreeBSD %@ "
+			    "and %@'s jails run %@. Update the older computer to the "
+			    "same NextBSD release first; its jails are upgraded with it.",
+			    n, rel, [to name], theirs]);
+			return;
+		}
+		void (^send)(void) = ^{
+			SVPipe(from, [NSArray arrayWithObjects:@"jail", @"send", n, nil],
+			    to, [NSArray arrayWithObjects:@"jail", @"receive", dest, mode,
+			    rel, nil], ^(id json, NSString *e2) {
+				if (e2 != nil) {
+					[self setBusy:nil for:from];
+					SVInform(@"Move or Clone", e2);
+					if ([mode isEqual:@"move"])
+						[from run:[NSArray arrayWithObjects:@"jail",
+						    @"start", n, nil] done:^(id x, NSString *y) {
+							[self loadSection:@"jails" for:from];
+						}];
+					return;
+				}
+				/* A moved jail is deleted here only after it has
+				 * started there. */
+				if ([mode isEqual:@"move"])
+					[from run:[NSArray arrayWithObjects:@"jail", @"delete",
+					    n, nil] done:^(id x, NSString *y) {
+						[self setBusy:nil for:from];
+						[self loadSection:@"jails" for:from];
+					}];
+				else {
+					[self setBusy:nil for:from];
+					[self loadSection:@"jails" for:from];
+				}
+			});
+		};
+		if ([mode isEqual:@"move"])
+			/* Stopped first, so two copies never answer the same
+			 * name.local. */
+			[from run:[NSArray arrayWithObjects:@"jail", @"stop", n, nil]
+			    done:^(id x, NSString *e3) {
+				if (e3 != nil) {
+					[self setBusy:nil for:from];
+					SVInform(@"Move", e3);
+					return;
+				}
+				send();
+			}];
+		else
+			send();
+	}];
+}
+
+/* ---- Logs -------------------------------------------------------------- */
+
+- (void)renderLogs:(SVPage *)p
+{
+	NSDictionary *cs = [self cached:@"crash"];
+	NSArray *dumps = [[self cached:@"dumps"] objectForKey:@"dumps"];
+	NSArray *sess = [[self cached:@"sessions"] objectForKey:@"sessions"];
+	NSArray *lines = [[self cached:@"recent"] objectForKey:@"lines"];
+	NSEnumerator *e;
+	NSDictionary *d;
+	NSString *l;
+
+	[p title:@"Logs"];
+	[p beginCard:@"Crash dumps"];
+	if (cs == nil)
+		[p note:@"Loading…"];
+	else if (![[cs objectForKey:@"available"] boolValue])
+		[p text:@"Crash dumps over the network need netdumpd, which isn't "
+		    "installed on this computer yet."];
+	else if ([[cs objectForKey:@"collecting"] boolValue]) {
+		NSArray *others = [self otherConnected];
+		SVConnection *o;
+
+		[p text:@"Collecting: other computers send their kernel crash "
+		    "dumps here when they crash."];
+		e = [others objectEnumerator];
+		while ((o = [e nextObject]) != nil) {
+			NSDictionary *oc = [[cache objectForKey:[o name]]
+			    objectForKey:@"crash"];
+			BOOL sends = [S([oc objectForKey:@"sending_to"]) isEqual:
+			    [current isLocal] ? [[S([[current status] objectForKey:
+			    @"hostname"]) componentsSeparatedByString:@"."]
+			    objectAtIndex:0] : [current name]];
+			[p row:[o name] detail:sends ? @"Sends here" : @"Keeps its own"
+			    buttons:[NSArray arrayWithObject:SVCheck(@"Sends here", sends,
+			    self, @selector(toggleSender:), o)]];
+			if (oc == nil)
+				[o run:[NSArray arrayWithObjects:@"crashdumps", @"status",
+				    nil] done:^(id json, NSString *err) {
+					if (json) {
+						[self store:json key:@"crash" for:o];
+						[self render];
+					}
+				}];
+		}
+		[p buttons:[NSArray arrayWithObject:SVButton(@"Stop Collecting…",
+		    self, @selector(collect:), @"off")]];
+		[p heading:@"Crash dumps received"];
+		if ([dumps count] == 0)
+			[p note:@"None yet."];
+		e = [dumps objectEnumerator];
+		while ((d = [e nextObject]) != nil)
+			[p row:[NSString stringWithFormat:@"%@ · %@",
+			    S([d objectForKey:@"computer"]), S([d objectForKey:@"panic"])]
+			    detail:[NSString stringWithFormat:@"%@ · %@",
+			    S([d objectForKey:@"when"]), SVBytes(D([d objectForKey:@"size"]))]
+			    buttons:[NSArray arrayWithObjects:SVButton(@"Save…", self,
+			    @selector(saveDump:), d), SVButton(@"Delete", self,
+			    @selector(deleteDump:), d), nil]];
+	} else {
+		NSString *to = S([cs objectForKey:@"sending_to"]);
+		if ([to length])
+			[p text:[NSString stringWithFormat:@"If this computer crashes, "
+			    "the dump goes to %@ over the network.", to]];
+		else
+			[p text:@"If this computer crashes, the dump is saved on its "
+			    "own disk."];
+		[p buttons:[NSArray arrayWithObject:SVButton(@"Collect Them Here…",
+		    self, @selector(collect:), @"on")]];
+	}
+	[p endCard];
+
+	[p heading:@"Who's connected now"];
+	if ([sess count] == 0)
+		[p note:@"Nobody is signed in at the console or a terminal."];
+	e = [sess objectEnumerator];
+	while ((d = [e nextObject]) != nil)
+		[p row:S([d objectForKey:@"user"]) detail:[NSString stringWithFormat:
+		    @"%@%@ · since %@", S([d objectForKey:@"line"]),
+		    [S([d objectForKey:@"from"]) length] ? [@" from " stringByAppendingString:
+		    S([d objectForKey:@"from"])] : @"", S([d objectForKey:@"since"])]
+		    buttons:nil];
+
+	[p heading:@"Recent events"];
+	{
+		NSTextField *search = [[[NSTextField alloc] initWithFrame:
+		    NSMakeRect(0, 0, 220, 24)] autorelease];
+		[search setStringValue:logSearch ? logSearch : @""];
+		[search setTarget:self];
+		[search setAction:@selector(searchLog:)];
+		[[search cell] setPlaceholderString:@"Search…"];
+		[p buttons:[NSArray arrayWithObjects:search, SVButton(@"Save…", self,
+		    @selector(saveLog:), nil), nil]];
+	}
+	/* Newest first. */
+	e = [lines reverseObjectEnumerator];
+	while ((l = [e nextObject]) != nil)
+		[p note:l];
+}
+
+- (void)collect:(id)sender
+{
+	BOOL on = [O(sender) isEqual:@"on"];
+
+	if (on && !SVConfirm(@"Collect crash dumps here?", @"When another "
+	    "computer crashes, it sends its kernel memory here over the "
+	    "network, so you can look at it even if its own disk is the "
+	    "problem.", @"Collect Here"))
+		return;
+	if (!on && !SVConfirm(@"Stop collecting crash dumps?", @"Dumps already "
+	    "received stay until you delete them.", @"Stop Collecting"))
+		return;
+	[self change:[NSArray arrayWithObjects:@"crashdumps", @"collect",
+	    on ? @"on" : @"off", nil] on:current busy:nil];
+}
+
+- (void)toggleSender:(id)sender
+{
+	SVConnection *o = O(sender), *col = current;
+	BOOL on = [(NSButton *)sender state] == NSOnState;
+	NSString *me = [col isLocal] ? [[S([[col status] objectForKey:@"hostname"])
+	    componentsSeparatedByString:@"."] objectAtIndex:0] : [col name];
+
+	[self setBusy:@"Setting up" for:col];
+	/* The collector makes the sender's directory first: netdumpd only
+	 * uses one that exists. */
+	[col run:[NSArray arrayWithObjects:@"crashdumps", @"expect", [o name], nil]
+	    done:^(id x, NSString *e1) {
+		[o run:[NSArray arrayWithObjects:@"crashdumps", @"send",
+		    on ? me : @"off", nil] done:^(id json, NSString *err) {
+			[self setBusy:nil for:col];
+			if (err)
+				SVInform(@"Crash dumps", err);
+			else
+				[self store:json key:@"crash" for:o];
+			[self render];
+		}];
+	}];
+}
+
+- (void)deleteDump:(id)sender
+{
+	NSDictionary *d = O(sender);
+	NSString *dir = [[d objectForKey:@"info"] stringByDeletingLastPathComponent];
+
+	[self change:[NSArray arrayWithObjects:@"crashdumps", @"delete",
+	    [dir isEqual:@"/var/crash"] ? @"-" : [dir lastPathComponent],
+	    S([d objectForKey:@"host"]), S([d objectForKey:@"number"]), nil]
+	    on:current busy:nil];
+}
+
+/* Copy a file from the computer into ~/Downloads with sftp. */
+- (void)fetch:(NSString *)remote as:(NSString *)local from:(SVConnection *)c
+{
+	NSMutableArray *a = [c sshArguments];
+	NSString *target = [a lastObject];
+	NSTask *t = [[NSTask new] autorelease];
+	NSString *batch = [NSString stringWithFormat:@"get \"%@\" \"%@\"\n",
+	    remote, local];
+	NSPipe *in = [NSPipe pipe];
+
+	[a removeLastObject];
+	[a insertObject:@"-b" atIndex:0];
+	[a insertObject:@"-" atIndex:1];
+	[a addObject:target];
+	[t setLaunchPath:@"/usr/bin/sftp"];
+	[t setArguments:a];
+	[t setStandardInput:in];
+	NS_DURING
+		[t launch];
+		[[in fileHandleForWriting] writeData:[batch dataUsingEncoding:
+		    NSUTF8StringEncoding]];
+		[[in fileHandleForWriting] closeFile];
+	NS_HANDLER
+	NS_ENDHANDLER
+}
+
+- (void)saveDump:(id)sender
+{
+	NSDictionary *d = O(sender);
+	NSString *down = [NSHomeDirectory() stringByAppendingPathComponent:
+	    @"Downloads"];
+
+	[[NSFileManager defaultManager] createDirectoryAtPath:down
+	    withIntermediateDirectories:YES attributes:nil error:NULL];
+	[self fetch:[d objectForKey:@"info"] as:[down stringByAppendingPathComponent:
+	    [[d objectForKey:@"info"] lastPathComponent]] from:current];
+	[self fetch:[d objectForKey:@"vmcore"] as:[down stringByAppendingPathComponent:
+	    [[d objectForKey:@"vmcore"] lastPathComponent]] from:current];
+	SVInform(@"Crash dump", @"Saving the crash report and the dump to "
+	    "Downloads.");
+}
+
+- (void)searchLog:(id)sender
+{
+	NSString *s = [sender stringValue];
+
+	ASSIGN(logSearch, [s length] ? s : nil);
+	[self loadSection:@"logs" for:current];
+}
+
+- (void)saveLog:(id)sender
+{
+	NSString *down = [NSHomeDirectory() stringByAppendingPathComponent:
+	    @"Downloads"];
+
+	[[NSFileManager defaultManager] createDirectoryAtPath:down
+	    withIntermediateDirectories:YES attributes:nil error:NULL];
+	[self fetch:@"/private/var/log/system.log" as:[down
+	    stringByAppendingPathComponent:[NSString stringWithFormat:
+	    @"%@-system.log", [current name]]] from:current];
+	SVInform(@"Logs", @"Saving system.log to Downloads.");
+}
+
+/* ---- Terminal and Files (Advanced) -------------------------------------- */
+
+- (void)renderTerminal:(SVPage *)p
+{
+	[p title:@"Terminal"];
+	[p text:[NSString stringWithFormat:@"A shell on %@ as root, over the "
+	    "connection Server already has. Everything Server does is also a "
+	    "serveradmin command you can run there.", [self displayName:current]]];
+	[p buttons:[NSArray arrayWithObject:SVButton(@"Open Terminal", self,
+	    @selector(openTerminal:), nil)]];
+}
+
+- (void)openTerminal:(id)sender
+{
+	[self openTerminalOn:current command:nil];
+}
+
+- (void)renderFiles:(SVPage *)p
+{
+	[p title:@"Files"];
+	[p text:[NSString stringWithFormat:@"Files on %@, over sftp on the same "
+	    "connection. Open a file browser session in Terminal, or copy a "
+	    "file into Downloads.", [self displayName:current]]];
+	[p buttons:[NSArray arrayWithObjects:SVButton(@"Open sftp", self,
+	    @selector(openSftp:), nil), SVButton(@"Copy a File to Downloads…",
+	    self, @selector(copyFile:), nil), nil]];
+}
+
+- (void)openSftp:(id)sender
+{
+	NSMutableArray *a = [current sshArguments];
+	NSString *path = [SVSupportDirectory() stringByAppendingPathComponent:
+	    [NSString stringWithFormat:@"sftp-%@.sh", [current name]]];
+	NSMutableString *script = [NSMutableString stringWithString:
+	    @"#!/bin/sh\nexec /usr/bin/sftp"];
+	NSEnumerator *e;
+	NSString *s;
+	NSTask *t = [[NSTask new] autorelease];
+	NSMutableDictionary *env = [NSMutableDictionary dictionaryWithDictionary:
+	    [[NSProcessInfo processInfo] environment]];
+
+	[a removeObject:@"BatchMode=yes"];
+	e = [a objectEnumerator];
+	while ((s = [e nextObject]) != nil)
+		[script appendFormat:@" '%@'", s];
+	[script appendString:@"\n"];
+	[script writeToFile:path atomically:YES encoding:NSUTF8StringEncoding
+	    error:NULL];
+	[[NSFileManager defaultManager] setAttributes:[NSDictionary
+	    dictionaryWithObject:[NSNumber numberWithShort:0700]
+	    forKey:NSFilePosixPermissions] ofItemAtPath:path error:NULL];
+	[env setObject:path forKey:@"SHELL"];
+	[t setLaunchPath:@"/System/Applications/Terminal.app/Terminal"];
+	[t setEnvironment:env];
+	NS_DURING
+		[t launch];
+	NS_HANDLER
+	NS_ENDHANDLER
+}
+
+- (void)copyFile:(id)sender
+{
+	SVForm *f = [[[SVForm alloc] initWithTitle:@"Copy a File to Downloads"
+	    text:nil] autorelease];
+	NSTextField *path = [f field:[NSString stringWithFormat:@"Path on %@",
+	    [current name]] value:@"/" secure:NO];
+	NSString *down = [NSHomeDirectory() stringByAppendingPathComponent:
+	    @"Downloads"];
+
+	if (![f runWithButton:@"Copy"])
+		return;
+	[[NSFileManager defaultManager] createDirectoryAtPath:down
+	    withIntermediateDirectories:YES attributes:nil error:NULL];
+	[self fetch:[path stringValue] as:[down stringByAppendingPathComponent:
+	    [[path stringValue] lastPathComponent]] from:current];
+}
+@end

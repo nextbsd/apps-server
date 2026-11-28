@@ -1,0 +1,6 @@
+<p>The <b>Advanced</b> switch at the bottom of the sidebar shows what Server does behind the scenes:</p>
+<ul>
+  <li>two more sections, <b>Terminal</b> (a shell on that computer as root) and <b>Files</b> (sftp on the same connection, or copying a file to your Downloads folder);</li>
+  <li>details in each section, such as jail addresses and the commands Server runs.</li>
+</ul>
+<p>Everything Server does is also a <b>serveradmin</b> command you can run in Terminal on that computer, for example <kbd>serveradmin status</kbd>. See <kbd>man serveradmin</kbd>.</p>
