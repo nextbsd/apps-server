@@ -1,0 +1,13 @@
+<p>Server manages <b>this computer</b> and every other <b>NextBSD</b> computer on your network, from one window.</p>
+<ul>
+  <li><b>This computer</b> is always first in the sidebar. Below it, under <b>On this network</b>, are the NextBSD computers Server finds by itself, by name. There's nothing to add: a NextBSD computer with Remote Login on announces itself.</li>
+  <li>A computer you've opened stays in the sidebar when it sleeps or leaves the network, marked <b>Away</b>. One you never opened drops off when it goes.</li>
+  <li>Computers are known by their Bonjour names, such as <b>srv-01.local</b>, which work on any network without setting anything up on your router.</li>
+</ul>
+<p><b>Connecting.</b> Server connects to each computer as <b>root</b>, over Remote Login (SSH), this computer included. You never type a user name.</p>
+<ul>
+  <li>If root has no password, or Server's key is already there, it connects without asking.</li>
+  <li>If root has a password, Server asks for it <b>once</b>, then adds its own key to that computer, so it won't ask again.</li>
+  <li>The first time, Server remembers the computer's identity. If that ever changes, Server stops and tells you, instead of connecting to something else.</li>
+</ul>
+<p><b>NextBSD only.</b> Server manages NextBSD computers and nothing else. Anything else is refused with "isn't a NextBSD computer".</p>

@@ -1,0 +1,8 @@
+<p><b>Sharing accounts.</b> A NextBSD computer can share its accounts, so people sign in on other NextBSD computers with the same account and find the same home folder there.</p>
+<ul>
+  <li><b>Share This Computer's Accounts</b> makes this computer share its accounts.</li>
+  <li><b>Use <i>name</i>'s Accounts</b> appears for each computer on the network that shares accounts. Choose it to let its people sign in here.</li>
+  <li>You can stop either at any time.</li>
+</ul>
+<p><b>Accounts.</b> Add a user, make someone an administrator, set a password, or delete an account. The last administrator can't be removed.</p>
+<p><b>Limit Space.</b> Every home folder is kept separately, so you can limit how much space one person uses. When they reach the limit, saving new files fails until something is deleted; nobody else is affected.</p>

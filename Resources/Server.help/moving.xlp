@@ -1,0 +1,6 @@
+<p><b>Move or Clone</b> sends a jail to another NextBSD computer Server is connected to. Only the jail's own files and settings are sent, not the base system.</p>
+<ul>
+  <li><b>Move</b> keeps its name: it stops here, starts there, and is removed here only once it's running there.</li>
+  <li><b>Clone</b> leaves it running here and starts a copy there, which needs a new name. The clone gets its own SSH keys and its own address.</li>
+</ul>
+<p>Both computers' base systems must be the same FreeBSD release. If they aren't, update the older computer to the same NextBSD release first.</p>

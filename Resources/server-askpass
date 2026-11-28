@@ -1,0 +1,5 @@
+#!/bin/sh
+# server-askpass: SSH_ASKPASS for Server.app's one password sign-in.
+# Server puts root's password in this process's environment for the one
+# ssh it runs, and never stores it; ssh asks this program for it.
+printf '%s\n' "$SERVER_ROOT_SECRET"
