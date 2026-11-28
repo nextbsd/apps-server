@@ -809,7 +809,9 @@ D(id v)
 		[bs addObject:SVButton(@"Move or Clone…", self,
 		    @selector(jailMove:), j)];
 		[bs addObject:SVButton(@"Delete…", self, @selector(jailDelete:), n)];
-		[p row:[n stringByAppendingString:@".local"] detail:detail buttons:bs];
+		/* Dragged onto another computer in the sidebar: Move or Clone. */
+		[p row:[n stringByAppendingString:@".local"] detail:detail buttons:bs
+		    drag:[NSString stringWithFormat:@"%@\n%@", [current name], n]];
 	}
 	e = [[jl objectForKey:@"unmanaged"] objectEnumerator];
 	while ((j = [e nextObject]) != nil)
@@ -997,7 +999,11 @@ D(id v)
 
 - (void)jailMove:(id)sender
 {
-	NSDictionary *j = O(sender);
+	[self moveJail:O(sender) to:nil];
+}
+
+- (void)moveJail:(NSDictionary *)j to:(SVConnection *)preset
+{
 	NSString *n = S([j objectForKey:@"name"]);
 	NSArray *others = [self otherConnected];
 	NSMutableArray *names = [NSMutableArray array];
@@ -1022,6 +1028,8 @@ D(id v)
 	    "are sent, not the base system. A clone gets new SSH host keys and "
 	    "its own address."] autorelease];
 	where = [f popup:@"To" items:names];
+	if (preset != nil && [others indexOfObject:preset] != NSNotFound)
+		[where selectItemAtIndex:[others indexOfObject:preset]];
 	how = [f popup:@"How" items:[NSArray arrayWithObjects:@"Move (keeps its "
 	    "name)", @"Clone (needs a new name)", nil]];
 	newName = [f field:@"Name of the clone" value:[n stringByAppendingString:
@@ -1113,6 +1121,82 @@ D(id v)
 		else
 			send();
 	}];
+}
+
+/* ---- drag and drop ------------------------------------------------------ */
+
+- (BOOL)canDropOn:(SVConnection *)c
+{
+	return c != nil && c != current && [c state] == SVStateConnected;
+}
+
+- (void)dropJail:(NSString *)payload on:(SVConnection *)c
+{
+	NSArray *parts = [payload componentsSeparatedByString:@"\n"];
+	NSEnumerator *e;
+	NSDictionary *j;
+
+	if ([parts count] != 2 || ![[parts objectAtIndex:0] isEqual:[current name]])
+		return;
+	e = [[[self cached:@"jails"] objectForKey:@"jails"] objectEnumerator];
+	while ((j = [e nextObject]) != nil)
+		if ([[j objectForKey:@"name"] isEqual:[parts objectAtIndex:1]]) {
+			[self moveJail:j to:c];
+			return;
+		}
+}
+
+/* Files dragged from Workspace onto a computer: copied there with sftp. */
+- (void)dropFiles:(NSArray *)files on:(SVConnection *)c
+{
+	NSString *me = NSUserName();
+	SVForm *f = [[[SVForm alloc] initWithTitle:[NSString stringWithFormat:
+	    @"Copy %lu item%@ to %@", (unsigned long)[files count],
+	    [files count] == 1 ? @"" : @"s", [c name]] text:@"Folders are copied "
+	    "with everything in them. Anything already there with the same name "
+	    "is replaced."] autorelease];
+	NSTextField *to = [f field:[NSString stringWithFormat:@"Folder on %@",
+	    [c name]] value:[@"/Local/Users/" stringByAppendingString:me]
+	    secure:NO];
+	NSMutableArray *a;
+	NSString *target;
+	NSMutableString *batch;
+	NSEnumerator *e;
+	NSString *path;
+	NSTask *t;
+	NSPipe *in;
+
+	if (![f runWithButton:@"Copy"])
+		return;
+	a = [c sshArguments];
+	target = [a lastObject];
+	[a removeLastObject];
+	[a insertObject:@"-b" atIndex:0];
+	[a insertObject:@"-" atIndex:1];
+	[a addObject:target];
+	batch = [NSMutableString stringWithFormat:@"cd \"%@\"\n", [to stringValue]];
+	e = [files objectEnumerator];
+	while ((path = [e nextObject]) != nil)
+		[batch appendFormat:@"put -R \"%@\"\n", path];
+	t = [[NSTask new] autorelease];
+	in = [NSPipe pipe];
+	[t setLaunchPath:@"/usr/bin/sftp"];
+	[t setArguments:a];
+	[t setStandardInput:in];
+	[self setBusy:[NSString stringWithFormat:@"Copying to %@", [c name]] for:current];
+	NS_DURING
+		[t launch];
+		[[in fileHandleForWriting] writeData:[batch dataUsingEncoding:
+		    NSUTF8StringEncoding]];
+		[[in fileHandleForWriting] closeFile];
+		[t waitUntilExit];
+		if ([t terminationStatus] != 0)
+			SVInform(@"Copy", [NSString stringWithFormat:@"Couldn't copy "
+			    "everything to %@:%@.", [c name], [to stringValue]]);
+	NS_HANDLER
+		SVInform(@"Copy", @"sftp couldn't be started.");
+	NS_ENDHANDLER
+	[self setBusy:nil for:current];
 }
 
 /* ---- Logs -------------------------------------------------------------- */

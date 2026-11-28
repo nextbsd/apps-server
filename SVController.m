@@ -31,6 +31,67 @@ SVSectionTitle(NSString *s)
 	return [t objectForKey:s];
 }
 
+/* A computer in the sidebar: drop a jail on it to move or clone the jail
+ * there, or files to copy them there. */
+@interface SVDropButton : NSButton
+{
+@public
+	SVController *controller;
+	BOOL over;
+	BOOL chosen;
+}
+@end
+
+@interface SVController (Drops)
+- (BOOL)canDropOn:(SVConnection *)c;
+- (void)dropJail:(NSString *)payload on:(SVConnection *)c;
+- (void)dropFiles:(NSArray *)files on:(SVConnection *)c;
+@end
+
+@implementation SVDropButton
+- (NSDragOperation)draggingEntered:(id <NSDraggingInfo>)info
+{
+	SVConnection *c = [[self cell] representedObject];
+
+	if (![controller canDropOn:c])
+		return NSDragOperationNone;
+	over = YES;
+	[self setBordered:YES];
+	[self setNeedsDisplay:YES];
+	return [[[info draggingPasteboard] types] containsObject:SVDragType] ?
+	    NSDragOperationMove : NSDragOperationCopy;
+}
+
+- (void)draggingExited:(id <NSDraggingInfo>)info
+{
+	over = NO;
+	[self setBordered:chosen];
+	[self setNeedsDisplay:YES];
+}
+
+- (BOOL)prepareForDragOperation:(id <NSDraggingInfo>)info
+{
+	return [controller canDropOn:[[self cell] representedObject]];
+}
+
+- (BOOL)performDragOperation:(id <NSDraggingInfo>)info
+{
+	NSPasteboard *pb = [info draggingPasteboard];
+	SVConnection *c = [[self cell] representedObject];
+
+	over = NO;
+	[self setBordered:chosen];
+	if ([[pb types] containsObject:SVDragType])
+		[controller dropJail:[pb stringForType:SVDragType] on:c];
+	else if ([[pb types] containsObject:NSFilenamesPboardType])
+		[controller dropFiles:[pb propertyListForType:NSFilenamesPboardType]
+		    on:c];
+	else
+		return NO;
+	return YES;
+}
+@end
+
 @implementation SVController
 
 - (id)init
@@ -482,9 +543,27 @@ SVSectionTitle(NSString *s)
 			[side addSubview:h];
 			y += 24;
 		}
-		[side addSubview:[self sideButton:[self displayName:c]
-		    detail:[self stateText:c] chosen:c == current
-		    action:@selector(pickComputer:) object:c y:y]];
+		{
+			NSButton *b = [self sideButton:[self displayName:c]
+			    detail:[self stateText:c] chosen:c == current
+			    action:@selector(pickComputer:) object:c y:y];
+			SVDropButton *db = [[[SVDropButton alloc] initWithFrame:
+			    [b frame]] autorelease];
+
+			/* The same button, accepting jails and files. */
+			[db setAttributedTitle:[b attributedTitle]];
+			[db setBordered:[b isBordered]];
+			[db setButtonType:NSMomentaryPushInButton];
+			[db setAlignment:NSLeftTextAlignment];
+			[db setTarget:self];
+			[db setAction:@selector(pickComputer:)];
+			[[db cell] setRepresentedObject:c];
+			db->controller = self;
+			db->chosen = c == current;
+			[db registerForDraggedTypes:[NSArray arrayWithObjects:
+			    SVDragType, NSFilenamesPboardType, nil]];
+			[side addSubview:db];
+		}
 		y += 40;
 		first = NO;
 	}

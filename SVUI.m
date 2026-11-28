@@ -9,6 +9,66 @@
 - (BOOL)isFlipped { return YES; }
 @end
 
+NSString *const SVDragType = @"org.nextbsd.Server.jail";
+
+/* A row whose label area starts a drag; its buttons still work. */
+@implementation SVDragRow
+- (BOOL)isFlipped { return YES; }
+- (void)dealloc { [payload release]; [super dealloc]; }
+- (void)setPayload:(NSString *)p { ASSIGN(payload, p); }
+
+- (NSView *)hitTest:(NSPoint)p
+{
+	NSView *v = [super hitTest:p];
+
+	/* Buttons and switches take their own clicks; the rest drags. */
+	return [v isKindOfClass:[NSControl class]] && ![v isKindOfClass:
+	    [NSTextField class]] ? v : (v ? self : nil);
+}
+
+- (NSDragOperation)draggingSourceOperationMaskForLocal:(BOOL)local
+{
+	return NSDragOperationMove | NSDragOperationCopy;
+}
+
+- (void)mouseDragged:(NSEvent *)e
+{
+	NSPasteboard *pb;
+	NSImage *img;
+	NSString *t;
+	NSDictionary *a;
+	NSSize sz;
+	NSPoint at;
+
+	if (payload == nil)
+		return;
+	pb = [NSPasteboard pasteboardWithName:NSDragPboard];
+	[pb declareTypes:[NSArray arrayWithObject:SVDragType] owner:nil];
+	[pb setString:payload forType:SVDragType];
+	t = [[payload componentsSeparatedByString:@"\n"] lastObject];
+	t = [t stringByAppendingString:@".local"];
+	a = [NSDictionary dictionaryWithObject:[NSFont boldSystemFontOfSize:12]
+	    forKey:NSFontAttributeName];
+	sz = [t sizeWithAttributes:a];
+	sz.width += 16;
+	sz.height += 8;
+	img = [[[NSImage alloc] initWithSize:sz] autorelease];
+	[img lockFocus];
+	[[NSColor colorWithCalibratedRed:0.1 green:0.62 blue:0.78 alpha:0.9] set];
+	NSRectFill(NSMakeRect(0, 0, sz.width, sz.height));
+	[t drawAtPoint:NSMakePoint(8, 4) withAttributes:
+	    [NSDictionary dictionaryWithObjectsAndKeys:[NSFont boldSystemFontOfSize:12],
+	    NSFontAttributeName, [NSColor whiteColor],
+	    NSForegroundColorAttributeName, nil]];
+	[img unlockFocus];
+	at = [self convertPoint:[e locationInWindow] fromView:nil];
+	at.y += sz.height / 2;
+	at.x -= 10;
+	[self dragImage:img at:at offset:NSZeroSize event:e pasteboard:pb
+	    source:self slideBack:YES];
+}
+@end
+
 NSColor *
 SVGrey(void)
 {
@@ -247,6 +307,27 @@ SVBytes(double b)
 	[view addSubview:r];
 	y += h + 4;
 	return r;
+}
+
+- (NSView *)row:(NSString *)label detail:(NSString *)detail
+	buttons:(NSArray *)buttons drag:(NSString *)payload
+{
+	NSView *r = [self row:label detail:detail buttons:buttons];
+	SVDragRow *d = [[[SVDragRow alloc] initWithFrame:[r frame]] autorelease];
+	NSArray *subs = [[[r subviews] copy] autorelease];
+	NSEnumerator *e = [subs objectEnumerator];
+	NSView *v;
+
+	/* The same row, as a view that can be dragged. */
+	[d setPayload:payload];
+	while ((v = [e nextObject]) != nil) {
+		[v retain];
+		[v removeFromSuperview];
+		[d addSubview:v];
+		[v release];
+	}
+	[[r superview] replaceSubview:r with:d];
+	return d;
 }
 
 - (void)buttons:(NSArray *)buttons

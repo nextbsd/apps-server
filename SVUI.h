@@ -31,6 +31,10 @@
 /* A row: a label on the left, buttons on the right. Returns the row. */
 - (NSView *)row:(NSString *)label detail:(NSString *)detail
 	buttons:(NSArray *)buttons;
+/* A row that can be dragged (a jail onto another computer); `payload`
+ * goes on the pasteboard as SVDragType. */
+- (NSView *)row:(NSString *)label detail:(NSString *)detail
+	buttons:(NSArray *)buttons drag:(NSString *)payload;
 /* Buttons in a line, left to right. */
 - (void)buttons:(NSArray *)buttons;
 /* A box drawn around the rows added between begin and end. */
@@ -39,6 +43,15 @@
 /* A bar from 0 to 1. */
 - (void)bar:(double)fraction label:(NSString *)label;
 - (void)finish;	/* size the view to its content */
+@end
+
+extern NSString *const SVDragType;
+
+@interface SVDragRow : NSView
+{
+	NSString *payload;
+}
+- (void)setPayload:(NSString *)p;
 @end
 
 NSTextField *SVLabel(NSString *s, CGFloat size, BOOL bold);
