@@ -3,3 +3,4 @@
 <p><b>Create Jail</b> asks only for a name: lowercase letters, digits and hyphens. A name is refused if this computer already has that jail, or anything on your network already answers <i>name</i>.local.</p>
 <p>For each jail you can <b>Start</b>, <b>Stop</b>, <b>Restart</b>, open its <b>Console</b> (a shell inside it), change its <b>Security</b> options (raw sockets for ping, SysV IPC for some databases), <b>Move or Clone</b> it, or <b>Delete</b> it.</p>
 <p>Jails need a <b>wired Ethernet</b> connection. On a computer that only has Wi-Fi, Jails says they aren't supported.</p>
+<p><b>After a restart.</b> Jails start by themselves when the computer starts. On some computers Ethernet comes up later in startup, for example with a Realtek 2.5GbE port, and then the jails stay stopped. Open Server, go to Jails and click <b>Start</b> for each one. In NextBSD 28.0, jails will start as soon as the Ethernet connection comes up, and stop if the cable is unplugged.</p>
