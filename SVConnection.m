@@ -5,6 +5,8 @@
 
 #import "SVConnection.h"
 
+#include <string.h>
+
 #include <unistd.h>
 
 /* serveradmin's protocol this Server understands. */
@@ -213,7 +215,12 @@ SVSSHProblem(NSString *err, NSString *name)
 		if ([input length])
 			[[i fileHandleForWriting] writeData:input];
 		[[i fileHandleForWriting] closeFile];
-		r->out = [[[o fileHandleForReading] readDataToEndOfFile] retain];
+		if ([job objectForKey:@"progress"] != nil)
+			r->out = [[self readProgress:[o fileHandleForReading]
+			    to:[job objectForKey:@"progress"]] retain];
+		else
+			r->out = [[[o fileHandleForReading] readDataToEndOfFile]
+			    retain];
 		r->err = [[NSString alloc] initWithData:
 		    [[e fileHandleForReading] readDataToEndOfFile]
 		    encoding:NSUTF8StringEncoding];
@@ -273,6 +280,81 @@ SVSSHProblem(NSString *err, NSString *name)
 - (void)run:(NSArray *)args done:(SVDone)done
 {
 	[self run:args input:nil done:done];
+}
+
+- (void)run:(NSArray *)args progress:(SVProgress)progress done:(SVDone)done
+{
+	NSMutableArray *a = [self sshArguments];
+	NSMutableArray *cmd = [NSMutableArray arrayWithObjects:@"serveradmin",
+	    @"--progress", nil];
+	NSEnumerator *en = [args objectEnumerator];
+	NSString *s;
+	NSDictionary *job;
+
+	while ((s = [en nextObject]) != nil)
+		[cmd addObject:SVQuote(s)];
+	[a addObject:[cmd componentsJoinedByString:@" "]];
+	job = [NSDictionary dictionaryWithObjectsAndKeys:
+	    a, @"args", [NSDictionary dictionary], @"env", [NSData data], @"input",
+	    [[done copy] autorelease], @"done",
+	    [[progress copy] autorelease], @"progress", nil];
+	[NSThread detachNewThreadSelector:@selector(sshThread:) toTarget:self
+	    withObject:job];
+}
+
+- (BOOL)supports:(NSString *)feature
+{
+	id f = [status objectForKey:@"features"];
+
+	return ([f isKindOfClass:[NSArray class]] && [f containsObject:feature]);
+}
+
+- (void)deliverProgress:(NSArray *)a
+{
+	SVProgress p = [a objectAtIndex:0];
+
+	p([a objectAtIndex:1]);
+}
+
+/* Read serveradmin's output as it comes: progress lines go to `p`, the
+ * rest is the answer. */
+- (NSData *)readProgress:(NSFileHandle *)h to:(SVProgress)p
+{
+	NSMutableData *answer = [NSMutableData data];
+	NSMutableData *buf = [NSMutableData data];
+	NSData *d;
+
+	while ([(d = [h availableData]) length] > 0) {
+		const char *b, *nl;
+		NSUInteger off = 0;
+
+		[buf appendData:d];
+		b = [buf bytes];
+		while ((nl = memchr(b + off, '\n', [buf length] - off)) != NULL) {
+			NSUInteger len = (NSUInteger)(nl - (b + off));
+			NSData *line = [NSData dataWithBytes:b + off length:len];
+
+			if (len > 12 && memcmp(b + off, "{\"progress\":", 12) == 0) {
+				id j = [NSJSONSerialization JSONObjectWithData:line
+				    options:0 error:NULL];
+				id pr = [j isKindOfClass:[NSDictionary class]] ?
+				    [j objectForKey:@"progress"] : nil;
+				if ([pr isKindOfClass:[NSDictionary class]])
+					[self performSelectorOnMainThread:
+					    @selector(deliverProgress:) withObject:
+					    [NSArray arrayWithObjects:p, pr, nil]
+					    waitUntilDone:NO];
+			} else {
+				[answer appendData:line];
+				[answer appendBytes:"\n" length:1];
+			}
+			off += len + 1;
+		}
+		[buf replaceBytesInRange:NSMakeRange(0, off) withBytes:NULL
+		    length:0];
+	}
+	[answer appendData:buf];
+	return (answer);
 }
 
 /* After any sign-in: is it NextBSD, and a serveradmin we know? */

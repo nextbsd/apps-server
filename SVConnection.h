@@ -29,6 +29,8 @@ typedef enum {
 } SVState;
 
 typedef void (^SVDone)(id json, NSString *error);
+/* One {"progress":{...}} line from serveradmin --progress. */
+typedef void (^SVProgress)(NSDictionary *progress);
 
 @interface SVConnection : NSObject
 {
@@ -58,6 +60,11 @@ typedef void (^SVDone)(id json, NSString *error);
 - (void)run:(NSArray *)args done:(SVDone)done;
 /* The same, with `input` on its standard input (users password). */
 - (void)run:(NSArray *)args input:(NSData *)input done:(SVDone)done;
+/* serveradmin <args> --progress: `progress` gets each progress line on
+ * the main thread as it arrives (nextbsd-userland#711). */
+- (void)run:(NSArray *)args progress:(SVProgress)progress done:(SVDone)done;
+/* Does its serveradmin offer this feature (status "features")? */
+- (BOOL)supports:(NSString *)feature;
 
 /* The ssh argument vector for this computer (for Terminal and pipes),
  * ending with root@host; append the remote command. */

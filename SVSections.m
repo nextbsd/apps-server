@@ -719,6 +719,12 @@ D(id v)
 
 	[p title:@"Jails"];
 	[self errorLine:p key:@"jailbase"];
+	/* A setup, upgrade or create in progress: its card, and nothing that
+	 * could start a second one (nextbsd/apps-server#15). */
+	if ([self progressFor:current] != nil) {
+		[self renderProgress:p state:[self progressFor:current]];
+		return;
+	}
 	if (jb == nil) {
 		[p note:@"Loading…"];
 		return;
@@ -763,6 +769,11 @@ D(id v)
 		if ([[base objectForKey:@"can_revert"] boolValue])
 			[bs addObject:SVButton(@"Go Back…", self,
 			    @selector(baseRevert:), nil)];
+		/* No jails left: it can go (nextbsd/nextbsd-userland#722). */
+		if ([[jl objectForKey:@"jails"] count] == 0 &&
+		    [current supports:@"progress"])
+			[bs addObject:SVButton(@"Remove Base System…", self,
+			    @selector(baseRemove:), nil)];
 		[p buttons:bs];
 	}
 	[p endCard];
@@ -804,8 +815,139 @@ D(id v)
 
 - (void)baseSetup:(id)sender
 {
-	[self change:[NSArray arrayWithObjects:@"jailbase", @"setup", nil]
-	    on:current busy:@"Setting up jails and installing FreeBSD (a few minutes)"];
+	[self job:[NSArray arrayWithObjects:@"jailbase", @"setup", nil]
+	    on:current busy:@"Setting up the base system" then:nil];
+}
+
+/* "about 40 seconds left" */
+static NSString *
+SVTimeLeft(double s)
+{
+	if (s < 60)
+		return [NSString stringWithFormat:@"about %d seconds left",
+		    s < 5 ? 5 : (int)(s / 5 + 0.5) * 5];
+	if (s < 3600)
+		return [NSString stringWithFormat:@"about %d minute%@ left",
+		    (int)(s / 60 + 0.5), (int)(s / 60 + 0.5) == 1 ? @"" : @"s"];
+	return [NSString stringWithFormat:@"about %.1f hours left", s / 3600];
+}
+
+- (void)renderProgress:(SVPage *)p state:(NSMutableDictionary *)st
+{
+	NSString *phase = [st objectForKey:@"phase"];
+	NSString *pkg = S([st objectForKey:@"package"]);
+	NSString *host = [st objectForKey:@"host"];
+	int n = [[st objectForKey:@"n"] intValue];
+	int of = [[st objectForKey:@"of"] intValue];
+	double bytes = [[st objectForKey:@"bytes"] doubleValue];
+	double size = [[st objectForKey:@"size"] doubleValue];
+	double done = [[st objectForKey:@"done"] doubleValue];
+	double total = [[st objectForKey:@"total"] doubleValue];
+	double rate = [[st objectForKey:@"rate"] doubleValue];
+	NSDate *slow = [st objectForKey:@"slowSince"];
+	NSMutableArray *bs = [NSMutableArray array];
+
+	[p beginCard:S([st objectForKey:@"title"])];
+	if ([st objectForKey:@"stepLabel"] != nil)
+		[p note:[NSString stringWithFormat:@"Step %@ of %@  ·  %@",
+		    [st objectForKey:@"stepN"], [st objectForKey:@"stepOf"],
+		    [st objectForKey:@"stepLabel"]]];
+	if ([phase isEqual:@"download"]) {
+		[p text:[NSString stringWithFormat:@"Downloading %d of %d  ·  %@",
+		    n, of, pkg]];
+		if (size > 0)
+			[p bar:bytes / size label:[NSString stringWithFormat:
+			    @"%@ of %@", SVBytes(bytes), SVBytes(size)]];
+		if (total > 0) {
+			NSString *r = rate > 0 ? [NSString stringWithFormat:
+			    @"  ·  %@/s  ·  %@", SVBytes(rate),
+			    SVTimeLeft((total - done) / rate)] : @"";
+			[p bar:done / total label:[NSString stringWithFormat:
+			    @"Overall %@ of %@%@", SVBytes(done), SVBytes(total), r]];
+		}
+		if ([host length])
+			[p note:[@"From " stringByAppendingString:host]];
+	} else if ([phase isEqual:@"catalogue"])
+		[p text:@"Updating the list of packages"];
+	else if ([phase isEqual:@"install"]) {
+		[p text:[NSString stringWithFormat:@"Installing %d of %d  ·  %@",
+		    n, of, pkg]];
+		if (of > 0)
+			[p bar:(double)n / of label:nil];
+	} else if ([phase isEqual:@"check"])
+		[p text:@"Checking the packages"];
+	else
+		[p text:@"Getting ready…"];
+
+	if (slow != nil && [[NSDate date] timeIntervalSinceDate:slow] >= 120 &&
+	    ![[st objectForKey:@"keepWaiting"] boolValue]) {
+		[p heading:@"This download is slow"];
+		[p text:[NSString stringWithFormat:@"It has stayed under 1 MB/s for "
+		    "2 minutes%@. Packages already downloaded are kept.",
+		    [host length] ? [@" from " stringByAppendingString:host] : @""]];
+		[p buttons:[NSArray arrayWithObject:SVButton(@"Keep Waiting",
+		    self, @selector(progressKeepWaiting:), nil)]];
+	}
+	if ([[st objectForKey:@"details"] boolValue]) {
+		NSArray *log = [st objectForKey:@"log"];
+		NSUInteger from = [log count] > 12 ? [log count] - 12 : 0;
+		[p note:[[log subarrayWithRange:NSMakeRange(from, [log count] -
+		    from)] componentsJoinedByString:@"\n"]];
+	}
+	[bs addObject:SVButton([[st objectForKey:@"details"] boolValue] ?
+	    @"Hide Details" : @"Show Details", self,
+	    @selector(progressDetails:), nil)];
+	if ([current supports:@"cancel"]) {
+		NSButton *c = SVButton([[st objectForKey:@"cancelling"] boolValue] ?
+		    @"Cancelling…" : @"Cancel", self, @selector(progressCancel:), nil);
+		[c setEnabled:![[st objectForKey:@"cancelling"] boolValue]];
+		[bs addObject:c];
+	}
+	[p buttons:bs];
+	[p endCard];
+	[p note:@"You can leave this section; it keeps going."];
+}
+
+- (void)progressDetails:(id)sender
+{
+	NSMutableDictionary *st = [self progressFor:current];
+
+	[st setObject:[NSNumber numberWithBool:![[st objectForKey:@"details"]
+	    boolValue]] forKey:@"details"];
+	[self render];
+}
+
+- (void)progressKeepWaiting:(id)sender
+{
+	[[self progressFor:current] setObject:[NSNumber numberWithBool:YES]
+	    forKey:@"keepWaiting"];
+	[self render];
+}
+
+- (void)progressCancel:(id)sender
+{
+	NSMutableDictionary *st = [self progressFor:current];
+
+	if (st == nil || !SVConfirm([NSString stringWithFormat:@"Stop %@?",
+	    [[st objectForKey:@"title"] lowercaseString]], @"What's half done is "
+	    "undone. Packages already downloaded are kept for next time.",
+	    @"Stop"))
+		return;
+	[st setObject:[NSNumber numberWithBool:YES] forKey:@"cancelling"];
+	[current run:[NSArray arrayWithObjects:@"job", @"cancel", nil]
+	    done:^(id json, NSString *err) { }];
+	[self render];
+}
+
+- (void)baseRemove:(id)sender
+{
+	if (SVConfirm(@"Remove the base system?", [NSString stringWithFormat:
+	    @"FreeBSD's base system and its downloaded packages are removed "
+	    "from %@, and jails stop being started there. Set it up again any "
+	    "time.", [current isLocal] ? @"this computer" :
+	    [self displayName:current]], @"Remove"))
+		[self job:[NSArray arrayWithObjects:@"jailbase", @"remove", nil]
+		    on:current busy:@"Removing the base system" then:nil];
 }
 
 - (void)baseCheck:(id)sender
@@ -824,7 +966,7 @@ D(id v)
 	if (SVConfirm(@"Upgrade the base system?", @"Every jail here uses it. "
 	    "Each restarts once to switch; their own files stay as they are. "
 	    "You can go back afterwards.", @"Upgrade"))
-		[self change:[NSArray arrayWithObjects:@"jailbase", @"upgrade", nil]
+		[self job:[NSArray arrayWithObjects:@"jailbase", @"upgrade", nil]
 		    on:current busy:@"Upgrading the base system" then:^(id j) {
 			[self store:nil key:@"baseAvailable" for:current];
 		}];
@@ -868,8 +1010,9 @@ D(id v)
 			break;
 		[f setMessage:[problem autorelease]];
 	}
-	[self change:[NSArray arrayWithObjects:@"jail", @"create", name, nil]
-	    on:current busy:[NSString stringWithFormat:@"Creating %@", name]];
+	[self job:[NSArray arrayWithObjects:@"jail", @"create", name, nil]
+	    on:current busy:[NSString stringWithFormat:@"Creating %@", name]
+	    then:nil];
 }
 
 - (void)jailStart:(id)sender
@@ -898,10 +1041,20 @@ D(id v)
 
 - (void)jailDelete:(id)sender
 {
+	NSEnumerator *e = [[[self cached:@"jails"] objectForKey:@"jails"]
+	    objectEnumerator];
+	NSDictionary *j;
+	BOOL running = NO;
+
+	while ((j = [e nextObject]) != nil)
+		if ([S([j objectForKey:@"name"]) isEqual:O(sender)])
+			running = [[j objectForKey:@"running"] boolValue];
 	if (SVConfirm([NSString stringWithFormat:@"Delete %@?", O(sender)],
-	    [NSString stringWithFormat:@"Are you sure you want to delete '%@'? "
-	    "Its dataset is removed, with everything in it and its settings. "
-	    "This cannot be undone.", O(sender)], @"Delete"))
+	    [NSString stringWithFormat:@"%@%@.local and everything in it are "
+	    "deleted: its files, its installed packages and its settings. "
+	    "This can't be undone.", running ? [NSString stringWithFormat:
+	    @"%@ is running; it's stopped first. ", O(sender)] : @"",
+	    O(sender)], @"Delete"))
 		[self change:[NSArray arrayWithObjects:@"jail", @"delete", O(sender),
 		    nil] on:current busy:[@"Deleting " stringByAppendingString:O(sender)]];
 }

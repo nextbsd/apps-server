@@ -98,6 +98,7 @@ SVSectionTitle(NSString *s)
 	cache = [NSMutableDictionary new];
 	cpuHistory = [NSMutableDictionary new];
 	busy = [NSMutableDictionary new];
+	progress = [NSMutableDictionary new];
 	section = [@"overview" retain];
 	me = [[[[NSProcessInfo processInfo] hostName]
 	    componentsSeparatedByString:@"."] objectAtIndex:0];
@@ -329,6 +330,80 @@ SVSectionTitle(NSString *s)
 - (void)change:(NSArray *)args on:(SVConnection *)c busy:(NSString *)what
 {
 	[self change:args on:c busy:what then:nil];
+}
+
+- (NSMutableDictionary *)progressFor:(SVConnection *)c
+{
+	return [progress objectForKey:[c name]];
+}
+
+/* Fold one progress line into the job's state. */
+static void
+SVFoldProgress(NSMutableDictionary *st, NSDictionary *pr)
+{
+	NSString *line = [pr objectForKey:@"log"];
+	double rate;
+
+	if (line != nil) {
+		NSMutableArray *log = [st objectForKey:@"log"];
+		[log addObject:line];
+		if ([log count] > 200)
+			[log removeObjectAtIndex:0];
+		return;
+	}
+	if ([pr objectForKey:@"step"] != nil) {
+		[st setObject:[pr objectForKey:@"step"] forKey:@"step"];
+		[st setObject:[pr objectForKey:@"label"] ?: @"" forKey:@"stepLabel"];
+		[st setObject:[pr objectForKey:@"n"] ?: @0 forKey:@"stepN"];
+		[st setObject:[pr objectForKey:@"of"] ?: @0 forKey:@"stepOf"];
+		return;
+	}
+	[st addEntriesFromDictionary:pr];
+	/* Slow: under 1 MB/s while downloading; noticed after 2 minutes. */
+	rate = [[pr objectForKey:@"rate"] doubleValue];
+	if ([[pr objectForKey:@"phase"] isEqual:@"download"] && rate > 0 &&
+	    rate < 1024.0 * 1024.0) {
+		if ([st objectForKey:@"slowSince"] == nil)
+			[st setObject:[NSDate date] forKey:@"slowSince"];
+	} else if (rate >= 1024.0 * 1024.0 ||
+	    ![[pr objectForKey:@"phase"] isEqual:@"download"])
+		[st removeObjectForKey:@"slowSince"];
+}
+
+- (void)job:(NSArray *)args on:(SVConnection *)c busy:(NSString *)what
+	then:(void (^)(id json))then
+{
+	void (^t)(id) = [[then copy] autorelease];
+	NSMutableDictionary *st;
+	__block NSDate *drawn = nil;
+
+	if (![c supports:@"progress"]) {
+		[self change:args on:c busy:what then:then];
+		return;
+	}
+	st = [NSMutableDictionary dictionaryWithObjectsAndKeys:what, @"title",
+	    [NSMutableArray array], @"log", [NSDate date], @"started", nil];
+	[progress setObject:st forKey:[c name]];
+	[self setBusy:what for:c];
+	[c run:args progress:^(NSDictionary *pr) {
+		SVFoldProgress(st, pr);
+		/* At most four redraws a second. */
+		if (c == current && (drawn == nil ||
+		    [[NSDate date] timeIntervalSinceDate:drawn] >= 0.25)) {
+			[drawn release];
+			drawn = [[NSDate date] retain];
+			[self render];
+		}
+	} done:^(id json, NSString *err) {
+		[drawn release];
+		[progress removeObjectForKey:[c name]];
+		[self setBusy:nil for:c];
+		if (err != nil && ![err isEqual:@"Cancelled"])
+			SVInform(what ? what : @"Server", err);
+		else if (err == nil && t != nil)
+			t(json);
+		[self loadSection:section for:c];
+	}];
 }
 
 - (NSArray *)otherConnected
@@ -615,7 +690,9 @@ SVSectionTitle(NSString *s)
 	default:
 		break;
 	}
-	if ((b = [self busyFor:current]) != nil)
+	/* A job with progress draws its own card in Jails. */
+	if ((b = [self busyFor:current]) != nil && !([self progressFor:current] &&
+	    [section isEqual:@"jails"]))
 		[p note:[b stringByAppendingString:@"…"]];
 	if ([section isEqual:@"overview"])
 		[self renderOverview:p];
