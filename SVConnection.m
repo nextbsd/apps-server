@@ -5,6 +5,8 @@
 
 #import "SVConnection.h"
 
+#include <string.h>
+
 #include <unistd.h>
 
 /* serveradmin's protocol this Server understands. */
@@ -134,10 +136,12 @@ SVSSHProblem(NSString *err, NSString *name)
 {
 	NSString *dir = SVSupportDirectory();
 
+	/* Commands only ever use a shared connection (ensureMaster makes it);
+	 * one that became the master itself would keep our pipe to it open
+	 * for ControlPersist's 10 minutes, and Server would wait that long. */
 	return [NSMutableArray arrayWithObjects:
-	    @"-o", @"ControlMaster=auto",
+	    @"-o", @"ControlMaster=no",
 	    @"-o", [NSString stringWithFormat:@"ControlPath=%@/cm-%%C", dir],
-	    @"-o", @"ControlPersist=600",
 	    @"-o", @"StrictHostKeyChecking=accept-new",
 	    @"-o", [NSString stringWithFormat:@"UserKnownHostsFile=%@/known_hosts", dir],
 	    @"-o", [NSString stringWithFormat:@"IdentityFile=%@", [self keyPath]],
@@ -161,6 +165,54 @@ SVSSHProblem(NSString *err, NSString *name)
 	    @"-o", @"NumberOfPasswordPrompts=1",
 	    [@"root@" stringByAppendingString:host], nil]];
 	return a;
+}
+
+static int
+SVRunQuiet(NSArray *args, NSDictionary *env)
+{
+	NSTask *t = [[NSTask new] autorelease];
+	NSFileHandle *null = [NSFileHandle fileHandleWithNullDevice];
+	int st = 255;
+
+	[t setLaunchPath:@"/usr/bin/ssh"];
+	[t setArguments:args];
+	[t setEnvironment:env];
+	[t setStandardInput:null];
+	[t setStandardOutput:null];
+	[t setStandardError:null];
+	[t setCurrentDirectoryPath:@"/"];
+	NS_DURING
+		[t launch];
+		[t waitUntilExit];
+		st = [t terminationStatus];
+	NS_HANDLER
+	NS_ENDHANDLER
+	return (st);
+}
+
+- (void)ensureMaster
+{
+	NSMutableDictionary *env = [NSMutableDictionary dictionaryWithDictionary:
+	    [[NSProcessInfo processInfo] environment]];
+	NSMutableArray *check = [self baseArguments];
+	NSMutableArray *m = [self sshArguments];
+	NSString *who = [m lastObject];
+
+	[env addEntriesFromDictionary:[self sshEnvironment]];
+	[check addObjectsFromArray:[NSArray arrayWithObjects:@"-O", @"check",
+	    who, nil]];
+	if (SVRunQuiet(check, env) == 0)
+		return;
+	/* -f: ssh goes to the background once signed in; with no stdio of
+	 * ours, nothing waits on it. A root with a password fails here, and
+	 * commands then connect directly, as before. ssh keeps the first value
+	 * of an option, so these go before baseArguments' ControlMaster=no. */
+	[m removeLastObject];
+	[m insertObjects:[NSArray arrayWithObjects:@"-o", @"ControlMaster=yes",
+	    @"-o", @"ControlPersist=600", nil] atIndexes:[NSIndexSet
+	    indexSetWithIndexesInRange:NSMakeRange(0, 4)]];
+	[m addObjectsFromArray:[NSArray arrayWithObjects:@"-N", @"-f", who, nil]];
+	(void)SVRunQuiet(m, env);
 }
 
 - (NSDictionary *)sshEnvironment
@@ -200,6 +252,8 @@ SVSSHProblem(NSString *err, NSString *name)
 
 	[env addEntriesFromDictionary:[self sshEnvironment]];
 	[env addEntriesFromDictionary:[job objectForKey:@"env"]];
+	if ([[job objectForKey:@"env"] count] == 0)
+		[self ensureMaster];
 	[t setLaunchPath:@"/usr/bin/ssh"];
 	[t setArguments:[job objectForKey:@"args"]];
 	[t setEnvironment:env];
@@ -213,7 +267,12 @@ SVSSHProblem(NSString *err, NSString *name)
 		if ([input length])
 			[[i fileHandleForWriting] writeData:input];
 		[[i fileHandleForWriting] closeFile];
-		r->out = [[[o fileHandleForReading] readDataToEndOfFile] retain];
+		if ([job objectForKey:@"progress"] != nil)
+			r->out = [[self readProgress:[o fileHandleForReading]
+			    to:[job objectForKey:@"progress"]] retain];
+		else
+			r->out = [[[o fileHandleForReading] readDataToEndOfFile]
+			    retain];
 		r->err = [[NSString alloc] initWithData:
 		    [[e fileHandleForReading] readDataToEndOfFile]
 		    encoding:NSUTF8StringEncoding];
@@ -275,6 +334,81 @@ SVSSHProblem(NSString *err, NSString *name)
 	[self run:args input:nil done:done];
 }
 
+- (void)run:(NSArray *)args progress:(SVProgress)progress done:(SVDone)done
+{
+	NSMutableArray *a = [self sshArguments];
+	NSMutableArray *cmd = [NSMutableArray arrayWithObjects:@"serveradmin",
+	    @"--progress", nil];
+	NSEnumerator *en = [args objectEnumerator];
+	NSString *s;
+	NSDictionary *job;
+
+	while ((s = [en nextObject]) != nil)
+		[cmd addObject:SVQuote(s)];
+	[a addObject:[cmd componentsJoinedByString:@" "]];
+	job = [NSDictionary dictionaryWithObjectsAndKeys:
+	    a, @"args", [NSDictionary dictionary], @"env", [NSData data], @"input",
+	    [[done copy] autorelease], @"done",
+	    [[progress copy] autorelease], @"progress", nil];
+	[NSThread detachNewThreadSelector:@selector(sshThread:) toTarget:self
+	    withObject:job];
+}
+
+- (BOOL)supports:(NSString *)feature
+{
+	id f = [status objectForKey:@"features"];
+
+	return ([f isKindOfClass:[NSArray class]] && [f containsObject:feature]);
+}
+
+- (void)deliverProgress:(NSArray *)a
+{
+	SVProgress p = [a objectAtIndex:0];
+
+	p([a objectAtIndex:1]);
+}
+
+/* Read serveradmin's output as it comes: progress lines go to `p`, the
+ * rest is the answer. */
+- (NSData *)readProgress:(NSFileHandle *)h to:(SVProgress)p
+{
+	NSMutableData *answer = [NSMutableData data];
+	NSMutableData *buf = [NSMutableData data];
+	NSData *d;
+
+	while ([(d = [h availableData]) length] > 0) {
+		const char *b, *nl;
+		NSUInteger off = 0;
+
+		[buf appendData:d];
+		b = [buf bytes];
+		while ((nl = memchr(b + off, '\n', [buf length] - off)) != NULL) {
+			NSUInteger len = (NSUInteger)(nl - (b + off));
+			NSData *line = [NSData dataWithBytes:b + off length:len];
+
+			if (len > 12 && memcmp(b + off, "{\"progress\":", 12) == 0) {
+				id j = [NSJSONSerialization JSONObjectWithData:line
+				    options:0 error:NULL];
+				id pr = [j isKindOfClass:[NSDictionary class]] ?
+				    [j objectForKey:@"progress"] : nil;
+				if ([pr isKindOfClass:[NSDictionary class]])
+					[self performSelectorOnMainThread:
+					    @selector(deliverProgress:) withObject:
+					    [NSArray arrayWithObjects:p, pr, nil]
+					    waitUntilDone:NO];
+			} else {
+				[answer appendData:line];
+				[answer appendBytes:"\n" length:1];
+			}
+			off += len + 1;
+		}
+		[buf replaceBytesInRange:NSMakeRange(0, off) withBytes:NULL
+		    length:0];
+	}
+	[answer appendData:buf];
+	return (answer);
+}
+
 /* After any sign-in: is it NextBSD, and a serveradmin we know? */
 - (void)check:(void (^)(void))done
 {
@@ -324,6 +458,7 @@ SVSSHProblem(NSString *err, NSString *name)
 	NSString *me = [[NSProcessInfo processInfo] hostName];
 
 	[t setLaunchPath:@"/usr/bin/ssh-keygen"];
+	[t setCurrentDirectoryPath:@"/"];
 	[t setArguments:[NSArray arrayWithObjects:@"-q", @"-t", @"ed25519",
 	    @"-N", @"", @"-C", [NSString stringWithFormat:@"Server on %@",
 	    [[me componentsSeparatedByString:@"."] objectAtIndex:0]],
@@ -436,6 +571,9 @@ SVSSHProblem(NSString *err, NSString *name)
 	NSPipe *mid = [NSPipe pipe], *bout = [NSPipe pipe], *aerr = [NSPipe pipe],
 	    *berr = [NSPipe pipe];
 	NSMutableArray *aa = [j->from sshArguments], *ba = [j->to sshArguments];
+
+	[j->from ensureMaster];
+	[j->to ensureMaster];
 	NSData *out;
 	NSString *e1, *e2;
 	SVResult *r = [[SVResult new] autorelease];
@@ -470,6 +608,10 @@ SVSSHProblem(NSString *err, NSString *name)
 	[b setStandardInput:mid];
 	[b setStandardOutput:bout];
 	[b setStandardError:berr];
+	/* As sshThread does: never inherit a working folder the user can't
+	 * read (NSTask then refuses to start). */
+	[a setCurrentDirectoryPath:@"/"];
+	[b setCurrentDirectoryPath:@"/"];
 	r->done = [j->done retain];
 	NS_DURING
 		[a launch];
@@ -489,7 +631,8 @@ SVSSHProblem(NSString *err, NSString *name)
 		    [a terminationStatus];
 	NS_HANDLER
 		r->out = [[NSData data] retain];
-		r->err = [@"ssh couldn't be started" retain];
+		r->err = [[NSString stringWithFormat:@"ssh couldn't be started (%@: %@)",
+		    [localException name], [localException reason]] retain];
 		r->status = 255;
 	NS_ENDHANDLER
 	[j->to performSelectorOnMainThread:@selector(deliver:) withObject:r

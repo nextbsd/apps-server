@@ -29,6 +29,7 @@
 	NSMutableDictionary *cache;
 	NSMutableDictionary *cpuHistory;	/* name -> NSMutableArray */
 	NSMutableDictionary *busy;		/* name -> what's running now */
+	NSMutableDictionary *progress;		/* name -> a running job's progress */
 	NSTimer *poll;
 	NSString *logSearch;
 }
@@ -42,6 +43,11 @@
 - (void)change:(NSArray *)args on:(SVConnection *)c busy:(NSString *)what;
 - (void)change:(NSArray *)args on:(SVConnection *)c busy:(NSString *)what
 	  then:(void (^)(id json))then;
+/* A long change with progress where the computer offers it (a running
+ * job's card in its section; Cancel stops it), else like change:. */
+- (void)job:(NSArray *)args on:(SVConnection *)c busy:(NSString *)what
+	then:(void (^)(id json))then;
+- (NSMutableDictionary *)progressFor:(SVConnection *)c;
 - (NSArray *)otherConnected;
 - (NSString *)displayName:(SVConnection *)c;
 @end
@@ -53,6 +59,7 @@
 - (void)renderUpdates:(SVPage *)p;
 - (void)renderStorage:(SVPage *)p;
 - (void)renderJails:(SVPage *)p;
+- (void)renderProgress:(SVPage *)p state:(NSMutableDictionary *)st;
 - (void)renderLogs:(SVPage *)p;
 - (void)loadSection:(NSString *)s for:(SVConnection *)c;
 @end
