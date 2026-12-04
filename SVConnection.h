@@ -69,6 +69,10 @@ typedef void (^SVProgress)(NSDictionary *progress);
 /* The ssh argument vector for this computer (for Terminal and pipes),
  * ending with root@host; append the remote command. */
 - (NSMutableArray *)sshArguments;
+/* Make sure a shared connection (ssh control master) to this computer is
+ * running, started on its own with no stdio, so no command's output pipe is
+ * held open by it. Call off the main thread, before running ssh. */
+- (void)ensureMaster;
 - (NSDictionary *)sshEnvironment;
 @end
 

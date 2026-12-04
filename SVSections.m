@@ -1090,6 +1090,7 @@ SVTimeLeft(double s)
 - (void)openTerminalOn:(SVConnection *)c command:(NSString *)remote
 {
 	NSMutableArray *a = [c sshArguments];
+	[c ensureMaster];
 	NSMutableString *script = [NSMutableString stringWithString:
 	    @"#!/bin/sh\n# Written by Server.app for one Terminal session.\nexec /usr/bin/ssh -t"];
 	NSString *path = [SVSupportDirectory() stringByAppendingPathComponent:
@@ -1118,6 +1119,7 @@ SVTimeLeft(double s)
 	    forKey:NSFilePosixPermissions] ofItemAtPath:path error:NULL];
 	[env setObject:path forKey:@"SHELL"];
 	[t setLaunchPath:@"/System/Applications/Terminal.app/Terminal"];
+	[t setCurrentDirectoryPath:NSHomeDirectory()];
 	[t setEnvironment:env];
 	NS_DURING
 		[t launch];
@@ -1304,6 +1306,7 @@ SVTimeLeft(double s)
 	if (![f runWithButton:@"Copy"])
 		return;
 	a = [c sshArguments];
+	[c ensureMaster];
 	target = [a lastObject];
 	[a removeLastObject];
 	[a insertObject:@"-b" atIndex:0];
@@ -1316,6 +1319,7 @@ SVTimeLeft(double s)
 	t = [[NSTask new] autorelease];
 	in = [NSPipe pipe];
 	[t setLaunchPath:@"/usr/bin/sftp"];
+	[t setCurrentDirectoryPath:@"/"];
 	[t setArguments:a];
 	[t setStandardInput:in];
 	[self setBusy:[NSString stringWithFormat:@"Copying to %@", [c name]] for:current];
@@ -1489,6 +1493,7 @@ SVTimeLeft(double s)
 - (void)fetch:(NSString *)remote as:(NSString *)local from:(SVConnection *)c
 {
 	NSMutableArray *a = [c sshArguments];
+	[c ensureMaster];
 	NSString *target = [a lastObject];
 	NSTask *t = [[NSTask new] autorelease];
 	NSString *batch = [NSString stringWithFormat:@"get \"%@\" \"%@\"\n",
@@ -1500,6 +1505,7 @@ SVTimeLeft(double s)
 	[a insertObject:@"-" atIndex:1];
 	[a addObject:target];
 	[t setLaunchPath:@"/usr/bin/sftp"];
+	[t setCurrentDirectoryPath:@"/"];
 	[t setArguments:a];
 	[t setStandardInput:in];
 	NS_DURING

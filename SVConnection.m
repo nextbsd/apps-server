@@ -136,10 +136,12 @@ SVSSHProblem(NSString *err, NSString *name)
 {
 	NSString *dir = SVSupportDirectory();
 
+	/* Commands only ever use a shared connection (ensureMaster makes it);
+	 * one that became the master itself would keep our pipe to it open
+	 * for ControlPersist's 10 minutes, and Server would wait that long. */
 	return [NSMutableArray arrayWithObjects:
-	    @"-o", @"ControlMaster=auto",
+	    @"-o", @"ControlMaster=no",
 	    @"-o", [NSString stringWithFormat:@"ControlPath=%@/cm-%%C", dir],
-	    @"-o", @"ControlPersist=600",
 	    @"-o", @"StrictHostKeyChecking=accept-new",
 	    @"-o", [NSString stringWithFormat:@"UserKnownHostsFile=%@/known_hosts", dir],
 	    @"-o", [NSString stringWithFormat:@"IdentityFile=%@", [self keyPath]],
@@ -163,6 +165,54 @@ SVSSHProblem(NSString *err, NSString *name)
 	    @"-o", @"NumberOfPasswordPrompts=1",
 	    [@"root@" stringByAppendingString:host], nil]];
 	return a;
+}
+
+static int
+SVRunQuiet(NSArray *args, NSDictionary *env)
+{
+	NSTask *t = [[NSTask new] autorelease];
+	NSFileHandle *null = [NSFileHandle fileHandleWithNullDevice];
+	int st = 255;
+
+	[t setLaunchPath:@"/usr/bin/ssh"];
+	[t setArguments:args];
+	[t setEnvironment:env];
+	[t setStandardInput:null];
+	[t setStandardOutput:null];
+	[t setStandardError:null];
+	[t setCurrentDirectoryPath:@"/"];
+	NS_DURING
+		[t launch];
+		[t waitUntilExit];
+		st = [t terminationStatus];
+	NS_HANDLER
+	NS_ENDHANDLER
+	return (st);
+}
+
+- (void)ensureMaster
+{
+	NSMutableDictionary *env = [NSMutableDictionary dictionaryWithDictionary:
+	    [[NSProcessInfo processInfo] environment]];
+	NSMutableArray *check = [self baseArguments];
+	NSMutableArray *m = [self sshArguments];
+	NSString *who = [m lastObject];
+
+	[env addEntriesFromDictionary:[self sshEnvironment]];
+	[check addObjectsFromArray:[NSArray arrayWithObjects:@"-O", @"check",
+	    who, nil]];
+	if (SVRunQuiet(check, env) == 0)
+		return;
+	/* -f: ssh goes to the background once signed in; with no stdio of
+	 * ours, nothing waits on it. A root with a password fails here, and
+	 * commands then connect directly, as before. ssh keeps the first value
+	 * of an option, so these go before baseArguments' ControlMaster=no. */
+	[m removeLastObject];
+	[m insertObjects:[NSArray arrayWithObjects:@"-o", @"ControlMaster=yes",
+	    @"-o", @"ControlPersist=600", nil] atIndexes:[NSIndexSet
+	    indexSetWithIndexesInRange:NSMakeRange(0, 4)]];
+	[m addObjectsFromArray:[NSArray arrayWithObjects:@"-N", @"-f", who, nil]];
+	(void)SVRunQuiet(m, env);
 }
 
 - (NSDictionary *)sshEnvironment
@@ -202,6 +252,8 @@ SVSSHProblem(NSString *err, NSString *name)
 
 	[env addEntriesFromDictionary:[self sshEnvironment]];
 	[env addEntriesFromDictionary:[job objectForKey:@"env"]];
+	if ([[job objectForKey:@"env"] count] == 0)
+		[self ensureMaster];
 	[t setLaunchPath:@"/usr/bin/ssh"];
 	[t setArguments:[job objectForKey:@"args"]];
 	[t setEnvironment:env];
@@ -406,6 +458,7 @@ SVSSHProblem(NSString *err, NSString *name)
 	NSString *me = [[NSProcessInfo processInfo] hostName];
 
 	[t setLaunchPath:@"/usr/bin/ssh-keygen"];
+	[t setCurrentDirectoryPath:@"/"];
 	[t setArguments:[NSArray arrayWithObjects:@"-q", @"-t", @"ed25519",
 	    @"-N", @"", @"-C", [NSString stringWithFormat:@"Server on %@",
 	    [[me componentsSeparatedByString:@"."] objectAtIndex:0]],
@@ -518,6 +571,9 @@ SVSSHProblem(NSString *err, NSString *name)
 	NSPipe *mid = [NSPipe pipe], *bout = [NSPipe pipe], *aerr = [NSPipe pipe],
 	    *berr = [NSPipe pipe];
 	NSMutableArray *aa = [j->from sshArguments], *ba = [j->to sshArguments];
+
+	[j->from ensureMaster];
+	[j->to ensureMaster];
 	NSData *out;
 	NSString *e1, *e2;
 	SVResult *r = [[SVResult new] autorelease];
@@ -552,6 +608,10 @@ SVSSHProblem(NSString *err, NSString *name)
 	[b setStandardInput:mid];
 	[b setStandardOutput:bout];
 	[b setStandardError:berr];
+	/* As sshThread does: never inherit a working folder the user can't
+	 * read (NSTask then refuses to start). */
+	[a setCurrentDirectoryPath:@"/"];
+	[b setCurrentDirectoryPath:@"/"];
 	r->done = [j->done retain];
 	NS_DURING
 		[a launch];
@@ -571,7 +631,8 @@ SVSSHProblem(NSString *err, NSString *name)
 		    [a terminationStatus];
 	NS_HANDLER
 		r->out = [[NSData data] retain];
-		r->err = [@"ssh couldn't be started" retain];
+		r->err = [[NSString stringWithFormat:@"ssh couldn't be started (%@: %@)",
+		    [localException name], [localException reason]] retain];
 		r->status = 255;
 	NS_ENDHANDLER
 	[j->to performSelectorOnMainThread:@selector(deliver:) withObject:r
