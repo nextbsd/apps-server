@@ -352,6 +352,12 @@ SVFoldProgress(NSMutableDictionary *st, NSDictionary *pr)
 		return;
 	}
 	if ([pr objectForKey:@"step"] != nil) {
+		/* A new step starts with no phase of its own yet: don't keep
+		 * showing the last step's "Installing 2 of 2" while the jail
+		 * starts (nextbsd/apps-server#20). */
+		[st removeObjectsForKeys:[NSArray arrayWithObjects:@"phase",
+		    @"n", @"of", @"package", @"bytes", @"size", @"host",
+		    @"slowSince", nil]];
 		[st setObject:[pr objectForKey:@"step"] forKey:@"step"];
 		[st setObject:[pr objectForKey:@"label"] ?: @"" forKey:@"stepLabel"];
 		[st setObject:[pr objectForKey:@"n"] ?: @0 forKey:@"stepN"];
