@@ -1,8 +1,8 @@
 <p><b>Crash dumps.</b> If a computer's kernel crashes, it can send what was in its memory to another computer over the network, so you can look at it even if the crashed computer's own disk is the problem.</p>
 <ul>
   <li>On the computer that should collect them, choose <b>Collect Them Here</b>.</li>
-  <li>Then switch on <b>Sends here</b> for each computer that should send its crash dumps there.</li>
-  <li><b>Crash dumps received</b> lists each one with the reason the computer crashed. <b>Save</b> copies it to your Downloads folder.</li>
+  <li>Then switch on <b>Sends here</b> for each computer that should send its crash dumps there. The computers listed are the others open in Server's sidebar.</li>
+  <li><b>Crash dumps received</b> lists each one with the reason the computer crashed. <b>Save</b> copies it, with its crash report, to your Downloads folder; <b>Delete</b> removes it.</li>
 </ul>
 <p>Sending crash dumps needs a wired network interface that supports it.</p>
-<p><b>Who's connected now</b> and <b>Recent events</b> show who is signed in and the latest lines of the system log, newest first. Search finds lines with a word in them.</p>
+<p><b>Who's connected now</b> and <b>Recent events</b> show who is signed in and the latest lines of the system log, newest first. Search finds lines with a word in them, and <b>Save</b> copies the whole system log to your Downloads folder.</p>

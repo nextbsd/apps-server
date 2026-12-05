@@ -1,6 +1,6 @@
 <p><b>Updates</b> works like the Update app, for any NextBSD computer:</p>
 <ul>
   <li>It only checks when you click <b>Check for Updates</b>.</li>
-  <li>An update replaces all of NextBSD at once. <b>Download</b> fetches it; <b>Install Now</b> installs it as a new version beside the running one; then the computer restarts into it.</li>
+  <li>An update replaces all of NextBSD at once. <b>Download</b> fetches it; <b>Install Now</b> installs it as a new version beside the running one; then <b>Restart Now</b> restarts the computer into it. Anyone signed in there is told first.</li>
 </ul>
 <p><b>Installed Versions</b> lists the versions on that computer. The one you're using isn't touched until you restart. If something is wrong after an update, use <b>Restart Into</b> on the version before it. <b>Remove</b> deletes a version you no longer need, and <b>An update keeps</b> sets how many are kept.</p>

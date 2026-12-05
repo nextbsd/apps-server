@@ -1,0 +1,10 @@
+<p>To copy files or folders to another computer, drag them from File Viewer onto that computer in Server's sidebar.</p>
+<ul>
+  <li>Server asks which folder to put them in, your home folder there to begin with, then click <b>Copy</b>.</li>
+  <li>Folders are copied with everything in them. Anything already there with the same name is replaced.</li>
+  <li>If not everything could be copied, Server says so.</li>
+</ul>
+<p>Dragging a jail from <b>Jails</b> onto a computer in the sidebar moves or clones it there.</p>
+<related>
+  <ref id="moving-jails">Moving and cloning jails</ref>
+</related>
