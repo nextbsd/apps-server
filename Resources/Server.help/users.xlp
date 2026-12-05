@@ -4,5 +4,6 @@
   <li><b>Use <i>name</i>'s Accounts</b> appears for each computer on the network that shares accounts. Choose it to let its people sign in here.</li>
   <li>You can stop either at any time.</li>
 </ul>
+<p>While a computer uses another's accounts, its accounts are added and changed on the computer that shares them.</p>
 <p><b>Accounts.</b> Add a user, make someone an administrator, set a password, or delete an account. The last administrator can't be removed.</p>
-<p><b>Limit Space.</b> Every home folder is kept separately, so you can limit how much space one person uses. When they reach the limit, saving new files fails until something is deleted; nobody else is affected.</p>
+<p><b>Limit Space.</b> Every home folder is kept separately, so you can limit how much space one person uses, from 10 GB to 1 TB, or no limit. When they reach the limit, saving new files fails until something is deleted; nobody else is affected.</p>

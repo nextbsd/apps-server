@@ -1,0 +1,18 @@
+<p>When a computer can't be opened, Server says why in place of its sections. Click <b>Try Again</b> once it's fixed.</p>
+<ul>
+  <li><b>"Remote Login is off"</b>: turn Remote Login on on that computer. Server manages this computer over Remote Login too, so it needs to be on here as well.</li>
+  <li><b>"isn't answering"</b>: the computer is asleep, off, or not on this network.</li>
+  <li><b>"The password wasn't accepted"</b>: click <b>Connect…</b> and type root's password on that computer again.</li>
+  <li><b>"isn't the computer Server knew by that name"</b>: its identity has changed. If it was reinstalled, remove its line from <code>~/Library/Server/known_hosts</code> and try again; if not, something else is answering to its name.</li>
+  <li><b>"isn't a NextBSD computer"</b>: Server only manages NextBSD.</li>
+  <li><b>"runs a newer NextBSD"</b>: update this computer to manage it.</li>
+</ul>
+<p><b>In the sections:</b></p>
+<ul>
+  <li>When a change can't be made, a message gives the reason, and the section shows things as they are.</li>
+  <li><b>Jails are not supported on this system</b>: jails need a connected wired Ethernet port; Wi-Fi can't be shared with them.</li>
+  <li><b>Jails are stopped after a restart</b>: on some computers Ethernet comes up late in startup. Click <b>Start</b> for each one.</li>
+  <li><b>This download is slow</b>: setting up or upgrading the base system has stayed under 1 MB/s for 2 minutes. Click <b>Keep Waiting</b>, or <b>Cancel</b>; packages already downloaded are kept for next time.</li>
+  <li><b>Move or Clone</b> needs another NextBSD computer open in the sidebar, with Ethernet, the base system set up, and the same FreeBSD release.</li>
+  <li><b>Crash dumps over the network need netdumpd</b>: it isn't installed on that computer yet.</li>
+</ul>
