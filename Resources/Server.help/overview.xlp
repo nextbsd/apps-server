@@ -1,2 +1,5 @@
 <p><b>Overview</b> shows how a computer is doing at a glance: its <b>processor</b> (with the last few minutes), <b>memory</b>, its main <b>storage pool</b> and how full it is, whether it shares or uses <b>accounts</b>, and how many <b>jails</b> it runs.</p>
+
+<img src="server-window.png" width="720"/>
+
 <p>The figures refresh every few seconds while Overview is open.</p>
