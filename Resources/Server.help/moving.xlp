@@ -4,3 +4,4 @@
   <li><b>Clone</b> leaves it running here and starts a copy there, which needs a new name. The clone gets its own SSH keys and its own address.</li>
 </ul>
 <p>Both computers' base systems must be the same FreeBSD release. If they aren't, update the older computer to the same NextBSD release first.</p>
+<p>Both computers must also have the same kind of processor: Intel or AMD (amd64), or ARM (arm64). What's installed in a jail is built for one kind and doesn't run on the other, so Server won't move or clone a jail between them. Make a new jail on the other computer and install its software there.</p>
