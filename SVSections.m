@@ -1147,6 +1147,21 @@ SVTimeLeft(double s)
 	[self moveJail:O(sender) to:nil];
 }
 
+/* A processor architecture in words: "Intel and AMD processors (amd64)",
+   or as what a computer is, "an ARM computer (arm64)". */
+static NSString *
+SVProcessorName(NSString *arch, BOOL computer)
+{
+	if ([arch isEqual:@"amd64"])
+		return computer ? @"an Intel or AMD computer (amd64)"
+		    : @"Intel and AMD processors (amd64)";
+	if ([arch isEqual:@"aarch64"] || [arch isEqual:@"arm64"])
+		return computer ? @"an ARM computer (arm64)"
+		    : @"ARM processors (arm64)";
+	return computer ? [NSString stringWithFormat:@"a %@ computer", arch]
+	    : [NSString stringWithFormat:@"%@ processors", arch];
+}
+
 - (void)moveJail:(NSDictionary *)j to:(SVConnection *)preset
 {
 	NSString *n = S([j objectForKey:@"name"]);
@@ -1223,9 +1238,38 @@ SVTimeLeft(double s)
 			    n, rel, [to name], theirs]);
 			return;
 		}
+		/* And the same kind of processor: what's installed in a jail
+		 * is built for one, and nothing runs the other's
+		 * (nextbsd/nextbsd#840). The jail says what it's built for
+		 * when its computer's serveradmin lists that; otherwise it's
+		 * the computer it is on. */
+		NSString *arch = S([j objectForKey:@"arch"]);
+		NSString *theirArch = S([js objectForKey:@"arch"]);
+
+		if ([arch length] == 0)
+			arch = S([[from status] objectForKey:@"arch"]);
+		if ([theirArch length] == 0)
+			theirArch = S([[to status] objectForKey:@"arch"]);
+		if ([arch length] > 0 && [theirArch length] > 0 &&
+		    ![arch isEqual:theirArch]) {
+			[self setBusy:nil for:from];
+			SVInform([NSString stringWithFormat:@"Can't %@ %@ to %@",
+			    [mode isEqual:@"move"] ? @"move" : @"clone", n, [to name]],
+			    [NSString stringWithFormat:@"What's installed in %@ is "
+			    "built for %@, and %@ is %@. A jail can move or be cloned "
+			    "only between computers with the same kind of processor.",
+			    n, SVProcessorName(arch, NO), [to name],
+			    SVProcessorName(theirArch, YES)]);
+			return;
+		}
 		void (^send)(void) = ^{
+			/* The receiver checks the architecture again, where its
+			 * serveradmin takes it. */
 			SVPipe(from, [NSArray arrayWithObjects:@"jail", @"send", n, nil],
-			    to, [NSArray arrayWithObjects:@"jail", @"receive", dest, mode,
+			    to, [to supports:@"jail-arch"] && [arch length] > 0 ?
+			    [NSArray arrayWithObjects:@"jail", @"receive", dest, mode,
+			    rel, arch, nil] :
+			    [NSArray arrayWithObjects:@"jail", @"receive", dest, mode,
 			    rel, nil], ^(id json, NSString *e2) {
 				if (e2 != nil) {
 					[self setBusy:nil for:from];
