@@ -10,7 +10,7 @@
 <p><b>In the sections:</b></p>
 <ul>
   <li>When a change can't be made, a message gives the reason, and the section shows things as they are.</li>
-  <li><b>Jails are not supported on this system</b>: jails need a connected wired Ethernet port; Wi-Fi can't be shared with them.</li>
+  <li><b>Jails are not supported on this system</b>: jails need a connected wired Ethernet port; WLAN can't be shared with them.</li>
   <li><b>Jails are stopped after a restart</b>: on some computers Ethernet comes up late in startup. Click <b>Start</b> for each one.</li>
   <li><b>This download is slow</b>: setting up or upgrading the base system has stayed under 1 MB/s for 2 minutes. Click <b>Keep Waiting</b>, or <b>Cancel</b>; packages already downloaded are kept for next time.</li>
   <li><b>Move or Clone</b> needs another NextBSD computer open in the sidebar, with Ethernet, the base system set up, and the same FreeBSD release.</li>
