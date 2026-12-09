@@ -133,8 +133,9 @@ SVButton(NSString *title, id target, SEL action, id object)
 	[b setAction:action];
 	[[b cell] setRepresentedObject:object];
 	[b sizeToFit];
-	if ([b frame].size.width < 70)
-		[b setFrameSize:NSMakeSize(70, [b frame].size.height)];
+	if ([b frame].size.width < SV_BUTTON_MIN_W)
+		[b setFrameSize:NSMakeSize(SV_BUTTON_MIN_W,
+		    [b frame].size.height)];
 	return b;
 }
 
@@ -214,8 +215,8 @@ SVBytes(double b)
 	if ((self = [super init]) != nil) {
 		view = v;
 		width = w;
-		margin = 20;
-		y = 16;
+		margin = SV_SIDE_MARGIN;
+		y = SV_TOP_MARGIN;
 	}
 	return self;
 }
@@ -275,7 +276,7 @@ SVBytes(double b)
 	BOOL below;
 
 	while ((b = [e nextObject]) != nil)
-		bw += [b frame].size.width + 6;
+		bw += [b frame].size.width + SV_BUTTON_GAP;
 	textw = [[l font] widthOfString:label ? label : @""];
 	if (detail) {
 		d = SVLabel(detail, 11, NO);
@@ -295,7 +296,7 @@ SVBytes(double b)
 		[b setFrameOrigin:NSMakePoint(below ? x : x,
 		    below ? h - 28 : ((detail ? 38 : 26) - sz.height) / 2)];
 		[r addSubview:b];
-		x -= 6;
+		x -= SV_BUTTON_GAP;
 	}
 	textw = below || [buttons count] == 0 ? inner : x - 4;
 	[l setFrame:NSMakeRect(0, detail ? 2 : 4, textw, 18)];
@@ -339,7 +340,7 @@ SVBytes(double b)
 	while ((b = [e nextObject]) != nil) {
 		[b setFrameOrigin:NSMakePoint(x, y)];
 		[view addSubview:b];
-		x += [b frame].size.width + 8;
+		x += [b frame].size.width + SV_BUTTON_GAP;
 		if ([b frame].size.height > h)
 			h = [b frame].size.height;
 	}
@@ -382,11 +383,15 @@ SVBytes(double b)
 
 - (void)finish
 {
-	[view setFrameSize:NSMakeSize(width, y + 20)];
+	[view setFrameSize:NSMakeSize(width, y + SV_BOTTOM_MARGIN)];
 }
 @end
 
 /* ---- SVForm ----------------------------------------------------------- */
+
+/* A form 420 wide, its fields filling it but for the margins. */
+#define	SV_FORM_W	420.0
+#define	SV_FORM_INNER	(SV_FORM_W - 2 * SV_SIDE_MARGIN)
 
 @implementation SVForm
 
@@ -396,17 +401,17 @@ SVBytes(double b)
 
 	if ((self = [super init]) == nil)
 		return nil;
-	panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 420, 400)
+	panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, SV_FORM_W, 400)
 	    styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered defer:YES];
 	[panel setTitle:title];
 	[panel setContentView:[[[SVFlipView alloc] initWithFrame:
-	    NSMakeRect(0, 0, 420, 400)] autorelease]];
+	    NSMakeRect(0, 0, SV_FORM_W, 400)] autorelease]];
 	fields = [NSMutableArray new];
-	y = 16;
+	y = SV_TOP_MARGIN;
 	t = SVLabel(title, 14, YES);
-	[t setFrame:NSMakeRect(20, y, 380, 20)];
+	[t setFrame:NSMakeRect(SV_SIDE_MARGIN, y, SV_FORM_INNER, 20)];
 	[[panel contentView] addSubview:t];
-	y += 26;
+	y += 20 + SV_LABEL_GAP;
 	if (text)
 		[self note:text];
 	return self;
@@ -427,29 +432,32 @@ SVBytes(double b)
 	NSSize need;
 
 	[[t cell] setWraps:YES];
-	need = NSMakeSize(380, SVTextHeight(s, [t font], 380));
-	[t setFrame:NSMakeRect(20, y, 380, need.height + 2)];
+	need = NSMakeSize(SV_FORM_INNER, SVTextHeight(s, [t font],
+	    SV_FORM_INNER));
+	[t setFrame:NSMakeRect(SV_SIDE_MARGIN, y, SV_FORM_INNER,
+	    need.height + 2)];
 	[[panel contentView] addSubview:t];
-	y += need.height + 8;
+	y += need.height + SV_LABEL_GAP;
 }
 
 - (NSTextField *)field:(NSString *)label value:(NSString *)value secure:(BOOL)s
 {
 	NSTextField *l = SVLabel(label, 12, NO), *f;
 
-	[l setFrame:NSMakeRect(20, y, 380, 18)];
+	[l setFrame:NSMakeRect(SV_SIDE_MARGIN, y, SV_FORM_INNER, 18)];
 	[[panel contentView] addSubview:l];
-	y += 20;
+	y += 18 + SV_LABEL_GAP;
 	f = s ? [[[NSSecureTextField alloc] initWithFrame:
-	    NSMakeRect(20, y, 380, 24)] autorelease] :
-	    [[[NSTextField alloc] initWithFrame:NSMakeRect(20, y, 380, 24)]
-	    autorelease];
+	    NSMakeRect(SV_SIDE_MARGIN, y, SV_FORM_INNER, SV_FIELD_H)]
+	    autorelease] :
+	    [[[NSTextField alloc] initWithFrame:NSMakeRect(SV_SIDE_MARGIN, y,
+	    SV_FORM_INNER, SV_FIELD_H)] autorelease];
 	[f setStringValue:value ? value : @""];
 	[[panel contentView] addSubview:f];
 	[fields addObject:f];
 	if ([fields count] == 1)
 		[panel setInitialFirstResponder:f];
-	y += 32;
+	y += SV_FIELD_H + SV_STACK_GAP;
 	return f;
 }
 
@@ -458,14 +466,14 @@ SVBytes(double b)
 	NSTextField *l = SVLabel(label, 12, NO);
 	NSPopUpButton *p;
 
-	[l setFrame:NSMakeRect(20, y, 380, 18)];
+	[l setFrame:NSMakeRect(SV_SIDE_MARGIN, y, SV_FORM_INNER, 18)];
 	[[panel contentView] addSubview:l];
-	y += 20;
-	p = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(20, y, 380, 24)
-	    pullsDown:NO] autorelease];
+	y += 18 + SV_LABEL_GAP;
+	p = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(SV_SIDE_MARGIN, y,
+	    SV_FORM_INNER, SV_FIELD_H) pullsDown:NO] autorelease];
 	[p addItemsWithTitles:items];
 	[[panel contentView] addSubview:p];
-	y += 32;
+	y += SV_FIELD_H + SV_STACK_GAP;
 	return p;
 }
 
@@ -473,9 +481,9 @@ SVBytes(double b)
 {
 	NSButton *b = SVCheck(label, on, nil, NULL, nil);
 
-	[b setFrameOrigin:NSMakePoint(20, y)];
+	[b setFrameOrigin:NSMakePoint(SV_SIDE_MARGIN, y)];
 	[[panel contentView] addSubview:b];
-	y += 24;
+	y += SV_CHECK_LINE;
 	return b;
 }
 
@@ -514,20 +522,25 @@ SVBytes(double b)
 
 		laidOut = YES;
 		[self setMessage:message ? [message stringValue] : @""];
-		[message setFrame:NSMakeRect(20, y, 380, 34)];
-		y += 38;
+		[message setFrame:NSMakeRect(SV_SIDE_MARGIN, y, SV_FORM_INNER,
+		    34)];
+		y += 34 + SV_LABEL_GAP;
 		[b1 setKeyEquivalent:@"\r"];
 		[b2 setKeyEquivalent:@"\e"];
-		[b1 setFrameOrigin:NSMakePoint(400 - [b1 frame].size.width, y + 6)];
-		[b2 setFrameOrigin:NSMakePoint(400 - [b1 frame].size.width - 10 -
-		    [b2 frame].size.width, y + 6)];
+		[b1 setFrameOrigin:NSMakePoint(SV_FORM_W - SV_SIDE_MARGIN -
+		    [b1 frame].size.width, y)];
+		[b2 setFrameOrigin:NSMakePoint(SV_FORM_W - SV_SIDE_MARGIN -
+		    [b1 frame].size.width - SV_BUTTON_GAP -
+		    [b2 frame].size.width, y)];
 		[[panel contentView] addSubview:b1];
 		[[panel contentView] addSubview:b2];
-		y += 46;
+		y += MAX([b1 frame].size.height, [b2 frame].size.height) +
+		    SV_BOTTOM_MARGIN;
 		fr = [panel frame];
-		fr.size = [panel frameRectForContentRect:NSMakeRect(0, 0, 420, y)].size;
+		fr.size = [panel frameRectForContentRect:NSMakeRect(0, 0,
+		    SV_FORM_W, y)].size;
 		[panel setFrame:fr display:NO];
-		[[panel contentView] setFrameSize:NSMakeSize(420, y)];
+		[[panel contentView] setFrameSize:NSMakeSize(SV_FORM_W, y)];
 		[panel center];
 	}
 	code = [NSApp runModalForWindow:panel];
