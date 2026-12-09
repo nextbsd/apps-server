@@ -458,7 +458,7 @@ D(id v)
 	}
 	{
 		NSPopUpButton *keep = [[[NSPopUpButton alloc] initWithFrame:
-		    NSMakeRect(0, 0, 70, 24) pullsDown:NO] autorelease];
+		    NSMakeRect(0, 0, 70, SV_FIELD_H) pullsDown:NO] autorelease];
 		int k = [[u objectForKey:@"keep"] intValue];
 		[keep addItemsWithTitles:[NSArray arrayWithObjects:@"2", @"3", @"4",
 		    @"5", @"10", nil]];
@@ -1476,7 +1476,7 @@ SVProcessorName(NSString *arch, BOOL computer)
 	[p heading:@"Recent events"];
 	{
 		NSTextField *search = [[[NSTextField alloc] initWithFrame:
-		    NSMakeRect(0, 0, 220, 24)] autorelease];
+		    NSMakeRect(0, 0, 220, SV_FIELD_H)] autorelease];
 		[search setStringValue:logSearch ? logSearch : @""];
 		[search setTarget:self];
 		[search setAction:@selector(searchLog:)];

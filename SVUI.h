@@ -9,6 +9,18 @@
 
 #import <AppKit/AppKit.h>
 
+/* Spacing from the theme's AppearanceMetrics.h (nextbsd/nextbsd#871). */
+#define	SV_SIDE_MARGIN	24.0	/* METRICS_CONTENT_SIDE_MARGIN */
+#define	SV_TOP_MARGIN	15.0	/* METRICS_CONTENT_TOP_MARGIN */
+#define	SV_BOTTOM_MARGIN 20.0	/* METRICS_CONTENT_BOTTOM_MARGIN */
+#define	SV_BUTTON_MIN_W	100.0	/* METRICS_BUTTON_MIN_WIDTH */
+#define	SV_BUTTON_GAP	12.0	/* METRICS_BUTTON_HORIZ_INTERSPACE */
+#define	SV_FIELD_H	22.0	/* METRICS_TEXT_INPUT_FIELD_HEIGHT */
+#define	SV_CHECK_LINE	20.0	/* METRICS_RADIO_BUTTON_LINE_SPACING */
+#define	SV_LABEL_GAP	8.0	/* METRICS_SPACE_8: a control and its label */
+#define	SV_STACK_GAP	16.0	/* METRICS_SPACE_16: two controls stacked */
+#define	SV_GROUP_GAP	20.0	/* METRICS_SPACE_20: two groups */
+
 @interface SVFlipView : NSView
 @end
 
