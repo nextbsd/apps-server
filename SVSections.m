@@ -732,7 +732,7 @@ D(id v)
 	if (![[jb objectForKey:@"wired"] boolValue]) {
 		[p heading:@"Jails are not supported on this system"];
 		[p text:[NSString stringWithFormat:@"%@ has no connected Ethernet. "
-		    "Jails join your network over a wired connection; Wi-Fi can't "
+		    "Jails join your network over a wired connection; WLAN can't "
 		    "be shared with them.", [self displayName:current]]];
 		[p note:@"Plug in an Ethernet cable to use jails here."];
 		return;
