@@ -1075,11 +1075,19 @@ SVTimeLeft(double s)
 	    @"Security Options · %@", n] text:nil] autorelease];
 	NSButton *raw = [f check:@"Allow Raw Sockets" on:[[j objectForKey:
 	    @"raw_sockets"] boolValue]];
-	NSButton *sysv;
+	NSButton *sysv, *proc = nil;
 
 	[f note:@"Enables ping and other ICMP utilities inside the jail. "
 	    "Required for network diagnostics."];
 	sysv = [f check:@"Allow SysV IPC" on:[[j objectForKey:@"sysvipc"] boolValue]];
+	/* A computer whose serveradmin doesn't know it doesn't list it. */
+	if ([j objectForKey:@"procfs"] != nil) {
+		proc = [f check:@"Provide /proc" on:
+		    [[j objectForKey:@"procfs"] boolValue]];
+		[f note:@"Some programs need it. Linux programs get theirs too, "
+		    "if the jail has a /compat/linux/proc folder. Programs in "
+		    "the jail can see each other's details there."];
+	}
 	[f note:@"Restart the jail for changes to take effect."];
 	if (![f runWithButton:@"Save"])
 		return;
@@ -1089,6 +1097,13 @@ SVTimeLeft(double s)
 		if (err)
 			SVInform(@"Security", err);
 	}];
+	if (proc != nil)
+		[current run:[NSArray arrayWithObjects:@"jail", @"security", n,
+		    @"procfs", [proc state] == NSOnState ? @"on" : @"off", nil]
+		    done:^(id json, NSString *err) {
+			if (err)
+				SVInform(@"Security", err);
+		}];
 	[self change:[NSArray arrayWithObjects:@"jail", @"security", n, @"sysvipc",
 	    [sysv state] == NSOnState ? @"on" : @"off", nil] on:current busy:nil];
 }
