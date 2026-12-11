@@ -1082,10 +1082,10 @@ SVTimeLeft(double s)
 	sysv = [f check:@"Allow SysV IPC" on:[[j objectForKey:@"sysvipc"] boolValue]];
 	/* A computer whose serveradmin doesn't know it doesn't list it. */
 	if ([j objectForKey:@"procfs"] != nil) {
-		proc = [f check:@"Provide /proc" on:
+		proc = [f check:@"Provide proc" on:
 		    [[j objectForKey:@"procfs"] boolValue]];
-		[f note:@"Some programs need it. Linux programs get theirs too, "
-		    "if the jail has a /compat/linux/proc folder. Programs in "
+		[f note:@"Some programs need /proc. Linux programs get theirs too, "
+		    "if the jail has a /compat/linux folder. Programs in "
 		    "the jail can see each other's details there."];
 	}
 	[f note:@"Restart the jail for changes to take effect."];
