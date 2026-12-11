@@ -1080,6 +1080,9 @@ SVTimeLeft(double s)
 	[f note:@"Enables ping and other ICMP utilities inside the jail. "
 	    "Required for network diagnostics."];
 	sysv = [f check:@"Allow SysV IPC" on:[[j objectForKey:@"sysvipc"] boolValue]];
+	[f note:@"Some databases, such as PostgreSQL, need it to share memory. "
+	    "That memory is also shared with this computer and other jails "
+	    "that have it on."];
 	/* A computer whose serveradmin doesn't know it doesn't list it. */
 	if ([j objectForKey:@"procfs"] != nil) {
 		proc = [f check:@"Provide proc" on:
