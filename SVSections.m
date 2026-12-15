@@ -1232,7 +1232,15 @@ SVProcessorName(NSString *arch, BOOL computer)
 	[to run:[NSArray arrayWithObjects:@"jailbase", @"status", nil]
 	    done:^(id js, NSString *err) {
 		NSString *rel = S([j objectForKey:@"release"]);
-		NSString *theirs = S([[js objectForKey:@"base"] objectForKey:@"version"]);
+		/* No base on the other computer is "base": null (NSNull), which
+		 * has no objectForKey:. Asking it raised an exception that the run
+		 * loop swallowed, so this block stopped here: the move stayed at
+		 * "Moving..." and the "set up the base system" message below never
+		 * showed (apps-server#31). */
+		id base = [js isKindOfClass:[NSDictionary class]] ?
+		    [js objectForKey:@"base"] : nil;
+		NSString *theirs = [base isKindOfClass:[NSDictionary class]] ?
+		    S([base objectForKey:@"version"]) : @"";
 		NSRange pr = [theirs rangeOfString:@"-p"];
 
 		if (pr.location != NSNotFound)
