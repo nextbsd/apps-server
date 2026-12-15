@@ -39,6 +39,7 @@ SVSectionTitle(NSString *s)
 - (BOOL)canDropOn:(SVConnection *)c;
 - (void)dropJail:(NSString *)payload on:(SVConnection *)c;
 - (void)dropFiles:(NSArray *)files on:(SVConnection *)c;
+- (NSMenu *)menuFor:(SVConnection *)c;
 @end
 
 @implementation SVDropButton
@@ -82,6 +83,12 @@ SVSectionTitle(NSString *s)
 	else
 		return NO;
 	return YES;
+}
+
+/* Right-click: Remove from Sidebar, for a computer marked Away. */
+- (NSMenu *)menuForEvent:(NSEvent *)e
+{
+	return [controller menuFor:[[self cell] representedObject]];
 }
 @end
 
@@ -144,6 +151,60 @@ SVSectionTitle(NSString *s)
 {
 	return [[[NSUserDefaults standardUserDefaults] dictionaryForKey:KNOWN_KEY]
 	    objectForKey:name] != nil;
+}
+
+/* Opened before, not on the network now, and not connected: the sidebar
+ * says Away. */
+- (BOOL)isAway:(SVConnection *)c
+{
+	if ([c isLocal] || [found objectForKey:[c name]] != nil)
+		return NO;
+	return [c state] == SVStateUnknown || [c state] == SVStateFailed;
+}
+
+- (NSMenu *)menuFor:(SVConnection *)c
+{
+	NSMenu *m;
+	NSMenuItem *i;
+
+	if (c == nil || ![self isAway:c])
+		return nil;
+	m = [[[NSMenu alloc] initWithTitle:[c name]] autorelease];
+	i = (NSMenuItem *)[m addItemWithTitle:@"Remove from Sidebar"
+	    action:@selector(forget:) keyEquivalent:@""];
+	[i setTarget:self];
+	[i setRepresentedObject:c];
+	return m;
+}
+
+/* Forget a computer that's away: it leaves the sidebar and isn't listed
+ * again at the next start. If it comes back on the network it shows up
+ * like any other computer. */
+- (void)forget:(id)sender
+{
+	SVConnection *c = [[[sender representedObject] retain] autorelease];
+	NSMutableDictionary *k;
+
+	if (c == nil || ![self isAway:c] || ![computers containsObject:c])
+		return;
+	if ([self busyFor:c] != nil) {
+		SVInform(@"Remove from Sidebar", [NSString stringWithFormat:
+		    @"%@ is still busy: %@. Remove it when that's done.",
+		    [c name], [self busyFor:c]]);
+		return;
+	}
+	k = [NSMutableDictionary dictionaryWithDictionary:
+	    [[NSUserDefaults standardUserDefaults] dictionaryForKey:KNOWN_KEY]];
+	[k removeObjectForKey:[c name]];
+	[[NSUserDefaults standardUserDefaults] setObject:k forKey:KNOWN_KEY];
+	[cache removeObjectForKey:[c name]];
+	[cpuHistory removeObjectForKey:[c name]];
+	[progress removeObjectForKey:[c name]];
+	[computers removeObject:c];
+	if (c == current)
+		[self select:[computers objectAtIndex:0]];
+	else
+		[self render];
 }
 
 - (SVConnection *)computerNamed:(NSString *)n
