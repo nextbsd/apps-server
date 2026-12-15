@@ -811,14 +811,12 @@ D(id v)
 		[p row:S([j objectForKey:@"name"]) detail:@"Not made by Server "
 		    "(defined in /etc/jail.conf) - limited management available"
 		    buttons:nil];
-	/* NextBSD 27.0: the boot job starts jails once, early; a wired port
-	 * that's still negotiating then (Realtek 2.5GbE) leaves them stopped
-	 * (nextbsd-userland#709, event-driven start in 28.0). */
+	/* org.nextbsd.serverd starts them when Ethernet gets its link, however
+	 * late that is in startup (nextbsd-userland#709). */
 	if ([[jl objectForKey:@"jails"] count] > 0)
-		[p note:@"Jails start when the computer starts. On some computers "
-		    "Ethernet comes up later in startup, for example with a Realtek "
-		    "2.5GbE port, and the jails stay stopped: start them here after "
-		    "a restart."];
+		[p note:@"Jails set to start do so when the computer starts, as "
+		    "soon as its Ethernet connection is up. A jail you stop stays "
+		    "stopped until you start it or restart the computer."];
 }
 
 - (void)baseSetup:(id)sender
