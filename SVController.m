@@ -106,6 +106,7 @@ SVSectionTitle(NSString *s)
 	cpuHistory = [NSMutableDictionary new];
 	busy = [NSMutableDictionary new];
 	progress = [NSMutableDictionary new];
+	saves = [NSMutableDictionary new];
 	section = [@"overview" retain];
 	me = [[[[NSProcessInfo processInfo] hostName]
 	    componentsSeparatedByString:@"."] objectAtIndex:0];

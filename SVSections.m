@@ -1467,14 +1467,25 @@ SVProcessorName(NSString *arch, BOOL computer)
 		if ([dumps count] == 0)
 			[p note:@"None yet."];
 		e = [dumps objectEnumerator];
-		while ((d = [e nextObject]) != nil)
+		while ((d = [e nextObject]) != nil) {
+			NSDictionary *sv = [self savingFor:[d objectForKey:@"vmcore"]];
+			double total = D([d objectForKey:@"size"]);
+
 			[p row:[NSString stringWithFormat:@"%@ · %@",
 			    S([d objectForKey:@"computer"]), S([d objectForKey:@"panic"])]
 			    detail:[NSString stringWithFormat:@"%@ · %@",
-			    S([d objectForKey:@"when"]), SVBytes(D([d objectForKey:@"size"]))]
-			    buttons:[NSArray arrayWithObjects:SVButton(@"Save…", self,
-			    @selector(saveDump:), d), SVButton(@"Delete", self,
-			    @selector(deleteDump:), d), nil]];
+			    S([d objectForKey:@"when"]), SVBytes(total)]
+			    buttons:sv ? nil : [NSArray arrayWithObjects:
+			    SVButton(@"Save…", self, @selector(saveDump:), d),
+			    SVButton(@"Delete", self, @selector(deleteDump:), d), nil]];
+			if (sv != nil) {
+				double got = [self savedBytes:sv];
+				[p bar:total > 0 ? MIN(got / total, 1.0) : 0
+				    label:[NSString stringWithFormat:
+				    @"Saving to Downloads… %@ of %@", SVBytes(got),
+				    SVBytes(total)]];
+			}
+		}
 	} else {
 		NSString *to = S([cs objectForKey:@"sending_to"]);
 		if ([to length])
@@ -1509,6 +1520,9 @@ SVProcessorName(NSString *arch, BOOL computer)
 		[[search cell] setPlaceholderString:@"Search…"];
 		[p buttons:[NSArray arrayWithObjects:search, SVButton(@"Save…", self,
 		    @selector(saveLog:), nil), nil]];
+		if ([self savingFor:[@"log:" stringByAppendingString:
+		    [current name]]] != nil)
+			[p note:@"Saving system.log to Downloads…"];
 	}
 	/* Newest first. */
 	e = [lines reverseObjectEnumerator];
@@ -1588,17 +1602,44 @@ SVHostLabel(SVConnection *c)
 	    on:current busy:nil];
 }
 
-/* Copy a file from the computer into ~/Downloads with sftp. */
-- (void)fetch:(NSString *)remote as:(NSString *)local from:(SVConnection *)c
-{
-	NSMutableArray *a = [c sshArguments];
-	[c ensureMaster];
-	NSString *target = [a lastObject];
-	NSTask *t = [[NSTask new] autorelease];
-	NSString *batch = [NSString stringWithFormat:@"get \"%@\" \"%@\"\n",
-	    remote, local];
-	NSPipe *in = [NSPipe pipe];
+/* ---- saving into ~/Downloads ------------------------------------------ */
 
+/* Copy files from the computer into ~/Downloads with sftp, as `names`.
+ * Each arrives as NAME.part and is renamed when all are in, so Downloads
+ * never holds half a file under its real name. `key` names the save for
+ * savingFor: (the page shows its progress against `total` bytes); the
+ * result is reported when sftp ends. sftp gets the same environment as
+ * Server's ssh commands: without server-askpass a root with no password
+ * can't log in, and the save failed without a word. */
+- (void)download:(NSArray *)remotes as:(NSArray *)names total:(double)total
+	     key:(NSString *)key title:(NSString *)title from:(SVConnection *)c
+{
+	NSString *down = [NSHomeDirectory() stringByAppendingPathComponent:
+	    @"Downloads"];
+	NSMutableArray *a = [c sshArguments];
+	NSString *target = [a lastObject];
+	NSMutableDictionary *env = [NSMutableDictionary dictionaryWithDictionary:
+	    [[NSProcessInfo processInfo] environment]];
+	NSMutableString *batch = [NSMutableString string];
+	NSMutableArray *parts = [NSMutableArray array];
+	NSTask *t = [[NSTask new] autorelease];
+	NSPipe *in = [NSPipe pipe], *err = [NSPipe pipe];
+	NSMutableDictionary *st;
+	NSUInteger i;
+
+	if ([saves objectForKey:key] != nil)
+		return;		/* already saving that */
+	[[NSFileManager defaultManager] createDirectoryAtPath:down
+	    withIntermediateDirectories:YES attributes:nil error:NULL];
+	for (i = 0; i < [remotes count]; i++) {
+		NSString *part = [[down stringByAppendingPathComponent:
+		    [names objectAtIndex:i]] stringByAppendingString:@".part"];
+		[parts addObject:part];
+		[batch appendFormat:@"get \"%@\" \"%@\"\n",
+		    [remotes objectAtIndex:i], part];
+	}
+	[c ensureMaster];
+	[env addEntriesFromDictionary:[c sshEnvironment]];
 	[a removeLastObject];
 	[a insertObject:@"-b" atIndex:0];
 	[a insertObject:@"-" atIndex:1];
@@ -1606,30 +1647,153 @@ SVHostLabel(SVConnection *c)
 	[t setLaunchPath:@"/usr/bin/sftp"];
 	[t setCurrentDirectoryPath:@"/"];
 	[t setArguments:a];
+	[t setEnvironment:env];
 	[t setStandardInput:in];
+	[t setStandardOutput:[NSFileHandle fileHandleWithNullDevice]];
+	[t setStandardError:err];
+	st = [NSMutableDictionary dictionaryWithObjectsAndKeys:t, @"task",
+	    parts, @"parts", names, @"names", down, @"down", title, @"title",
+	    [NSNumber numberWithDouble:total], @"total", err, @"err",
+	    [c name], @"computer", nil];
+	[[NSNotificationCenter defaultCenter] addObserver:self
+	    selector:@selector(downloadEnded:)
+	    name:NSTaskDidTerminateNotification object:t];
+	[saves setObject:st forKey:key];
 	NS_DURING
 		[t launch];
 		[[in fileHandleForWriting] writeData:[batch dataUsingEncoding:
 		    NSUTF8StringEncoding]];
 		[[in fileHandleForWriting] closeFile];
+		/* sftp's messages: read as they come, so a full pipe can't
+		 * stop it. */
+		[[err fileHandleForReading] readToEndOfFileInBackgroundAndNotify];
+		[[NSNotificationCenter defaultCenter] addObserver:self
+		    selector:@selector(downloadErrors:)
+		    name:NSFileHandleReadToEndOfFileCompletionNotification
+		    object:[err fileHandleForReading]];
 	NS_HANDLER
+		[[NSNotificationCenter defaultCenter] removeObserver:self
+		    name:NSTaskDidTerminateNotification object:t];
+		[saves removeObjectForKey:key];
+		SVInform(title, @"sftp couldn't be started.");
+		return;
 	NS_ENDHANDLER
+	if (saveTimer == nil)
+		saveTimer = [[NSTimer scheduledTimerWithTimeInterval:1 target:self
+		    selector:@selector(saveTick:) userInfo:nil repeats:YES] retain];
+	[self render];
+}
+
+- (void)downloadErrors:(NSNotification *)n
+{
+	NSEnumerator *e = [saves objectEnumerator];
+	NSMutableDictionary *st;
+
+	while ((st = [e nextObject]) != nil)
+		if ([[st objectForKey:@"err"] fileHandleForReading] == [n object])
+			[st setObject:[[n userInfo] objectForKey:
+			    NSFileHandleNotificationDataItem] forKey:@"errors"];
+	[[NSNotificationCenter defaultCenter] removeObserver:self
+	    name:NSFileHandleReadToEndOfFileCompletionNotification
+	    object:[n object]];
+}
+
+/* The state of a save running now, or nil. */
+- (NSDictionary *)savingFor:(NSString *)key
+{
+	return [saves objectForKey:key];
+}
+
+/* Bytes in so far. */
+- (double)savedBytes:(NSDictionary *)st
+{
+	NSEnumerator *e = [[st objectForKey:@"parts"] objectEnumerator];
+	NSString *f;
+	double n = 0;
+
+	while ((f = [e nextObject]) != nil)
+		n += [[[NSFileManager defaultManager] attributesOfItemAtPath:f
+		    error:NULL] fileSize];
+	return n;
+}
+
+- (void)saveTick:(NSTimer *)timer
+{
+	if ([saves count] == 0) {
+		[saveTimer invalidate];
+		DESTROY(saveTimer);
+		return;
+	}
+	if ([section isEqual:@"logs"])
+		[self render];
+}
+
+- (void)downloadEnded:(NSNotification *)n
+{
+	NSTask *t = [n object];
+	NSString *key = nil, *k;
+	NSEnumerator *e = [saves keyEnumerator];
+	NSDictionary *st;
+	NSFileManager *fm = [NSFileManager defaultManager];
+	NSArray *parts, *names;
+	NSString *why;
+	NSUInteger i;
+	BOOL ok;
+
+	[[NSNotificationCenter defaultCenter] removeObserver:self
+	    name:NSTaskDidTerminateNotification object:t];
+	while ((k = [e nextObject]) != nil)
+		if ([[saves objectForKey:k] objectForKey:@"task"] == t)
+			key = k;
+	if (key == nil)
+		return;
+	st = [[[saves objectForKey:key] retain] autorelease];
+	[saves removeObjectForKey:key];
+	parts = [st objectForKey:@"parts"];
+	names = [st objectForKey:@"names"];
+	ok = [t terminationStatus] == 0;
+	for (i = 0; ok && i < [parts count]; i++)
+		if (![fm fileExistsAtPath:[parts objectAtIndex:i]])
+			ok = NO;
+	for (i = 0; i < [parts count]; i++) {
+		NSString *part = [parts objectAtIndex:i];
+		NSString *dest = [[st objectForKey:@"down"]
+		    stringByAppendingPathComponent:[names objectAtIndex:i]];
+		if (ok) {
+			[fm removeItemAtPath:dest error:NULL];	/* an older copy */
+			[fm moveItemAtPath:part toPath:dest error:NULL];
+		} else
+			[fm removeItemAtPath:part error:NULL];
+	}
+	[self render];
+	if (ok) {
+		SVInform([st objectForKey:@"title"], [NSString stringWithFormat:
+		    @"Saved %@ to Downloads.", [names componentsJoinedByString:
+		    @" and "]]);
+		return;
+	}
+	why = [[[NSString alloc] initWithData:[st objectForKey:@"errors"]
+	    encoding:NSUTF8StringEncoding] autorelease];
+	why = [why stringByTrimmingCharactersInSet:
+	    [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	SVInform([st objectForKey:@"title"], [NSString stringWithFormat:
+	    @"Couldn't copy it from %@%@", [st objectForKey:@"computer"],
+	    [why length] ? [@": " stringByAppendingString:why] : @"."]);
 }
 
 - (void)saveDump:(id)sender
 {
 	NSDictionary *d = O(sender);
-	NSString *down = [NSHomeDirectory() stringByAppendingPathComponent:
-	    @"Downloads"];
+	NSString *pre = [NSString stringWithFormat:@"%@-",
+	    S([d objectForKey:@"computer"])];
+	NSString *num = S([d objectForKey:@"number"]);
 
-	[[NSFileManager defaultManager] createDirectoryAtPath:down
-	    withIntermediateDirectories:YES attributes:nil error:NULL];
-	[self fetch:[d objectForKey:@"info"] as:[down stringByAppendingPathComponent:
-	    [[d objectForKey:@"info"] lastPathComponent]] from:current];
-	[self fetch:[d objectForKey:@"vmcore"] as:[down stringByAppendingPathComponent:
-	    [[d objectForKey:@"vmcore"] lastPathComponent]] from:current];
-	SVInform(@"Crash dump", @"Saving the crash report and the dump to "
-	    "Downloads.");
+	[self download:[NSArray arrayWithObjects:[d objectForKey:@"vmcore"],
+	    [d objectForKey:@"info"], nil] as:[NSArray arrayWithObjects:
+	    [NSString stringWithFormat:@"%@vmcore.%@", pre, num],
+	    [NSString stringWithFormat:@"%@info.%@", pre, num], nil]
+	    total:D([d objectForKey:@"size"]) key:[d objectForKey:@"vmcore"]
+	    title:@"Crash dump" from:current];
 }
 
 - (void)searchLog:(id)sender
@@ -1642,15 +1806,11 @@ SVHostLabel(SVConnection *c)
 
 - (void)saveLog:(id)sender
 {
-	NSString *down = [NSHomeDirectory() stringByAppendingPathComponent:
-	    @"Downloads"];
-
-	[[NSFileManager defaultManager] createDirectoryAtPath:down
-	    withIntermediateDirectories:YES attributes:nil error:NULL];
-	[self fetch:@"/private/var/log/system.log" as:[down
-	    stringByAppendingPathComponent:[NSString stringWithFormat:
-	    @"%@-system.log", [current name]]] from:current];
-	SVInform(@"Logs", @"Saving system.log to Downloads.");
+	[self download:[NSArray arrayWithObject:@"/private/var/log/system.log"]
+	    as:[NSArray arrayWithObject:[NSString stringWithFormat:
+	    @"%@-system.log", [current name]]] total:0
+	    key:[@"log:" stringByAppendingString:[current name]]
+	    title:@"Logs" from:current];
 }
 
 @end

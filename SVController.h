@@ -32,6 +32,9 @@
 	NSMutableDictionary *progress;		/* name -> a running job's progress */
 	NSTimer *poll;
 	NSString *logSearch;
+	/* Saves into ~/Downloads running now: key -> state (see download:) */
+	NSMutableDictionary *saves;
+	NSTimer *saveTimer;
 }
 - (void)render;
 - (void)load;
