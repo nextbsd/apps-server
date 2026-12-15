@@ -1532,18 +1532,39 @@ SVProcessorName(NSString *arch, BOOL computer)
 	    on ? @"on" : @"off", nil] on:current busy:nil];
 }
 
+/* A computer's own host name, first label, case kept ("Macmini7",
+ * "ROG-STRIX-G16CHR"): what it calls itself on the network and what its crash
+ * dumps are filed under (net.netdump.path is its gethostname()). Its name in
+ * the sidebar can differ ("This computer"); that is only for show. */
+static NSString *
+SVHostLabel(SVConnection *c)
+{
+	NSString *h = S([[c status] objectForKey:@"hostname"]);
+
+	if ([h length] == 0)
+		return ([c name]);
+	return ([[h componentsSeparatedByString:@"."] objectAtIndex:0]);
+}
+
 - (void)toggleSender:(id)sender
 {
 	SVConnection *o = O(sender), *col = current;
 	BOOL on = [(NSButton *)sender state] == NSOnState;
-	NSString *me = [col isLocal] ? [[S([[col status] objectForKey:@"hostname"])
-	    componentsSeparatedByString:@"."] objectAtIndex:0] : [col name];
+	NSString *me = SVHostLabel(col);
 
 	[self setBusy:@"Setting up" for:col];
 	/* The collector makes the sender's directory first: netdumpd only
 	 * uses one that exists. */
-	[col run:[NSArray arrayWithObjects:@"crashdumps", @"expect", [o name], nil]
+	[col run:[NSArray arrayWithObjects:@"crashdumps", @"expect", SVHostLabel(o), nil]
 	    done:^(id x, NSString *e1) {
+		if (on && e1 != nil) {
+			/* Without its directory the collector would drop the
+			 * dumps; say so rather than set up the sender. */
+			[self setBusy:nil for:col];
+			SVInform(@"Crash dumps", e1);
+			[self render];
+			return;
+		}
 		[o run:[NSArray arrayWithObjects:@"crashdumps", @"send",
 		    on ? me : @"off", nil] done:^(id json, NSString *err) {
 			[self setBusy:nil for:col];
