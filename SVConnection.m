@@ -88,7 +88,16 @@ SVSSHProblem(NSString *err, NSString *name)
 	    @"Couldn't reach %@.", name];
 }
 
+/* When Server started: a socket older than that was left from before. */
+static NSDate *SVLaunched;
+
 @implementation SVConnection
+
++ (void)initialize
+{
+	if (self == [SVConnection class] && SVLaunched == nil)
+		SVLaunched = [[NSDate date] retain];
+}
 
 - (id)initWithName:(NSString *)n host:(NSString *)h local:(BOOL)l
 {
@@ -190,19 +199,75 @@ SVRunQuiet(NSArray *args, NSDictionary *env)
 	return (st);
 }
 
+/* The shared connection's socket path, as ssh expands it (ssh -G). */
+- (NSString *)controlPath:(NSDictionary *)env
+{
+	NSMutableArray *a = [self sshArguments];
+	NSTask *t = [[NSTask new] autorelease];
+	NSPipe *o = [NSPipe pipe];
+	NSString *out = nil;
+	NSEnumerator *e;
+	NSString *l;
+
+	[a insertObject:@"-G" atIndex:0];
+	[t setLaunchPath:@"/usr/bin/ssh"];
+	[t setArguments:a];
+	[t setEnvironment:env];
+	[t setStandardInput:[NSFileHandle fileHandleWithNullDevice]];
+	[t setStandardOutput:o];
+	[t setStandardError:[NSFileHandle fileHandleWithNullDevice]];
+	[t setCurrentDirectoryPath:@"/"];
+	NS_DURING
+		[t launch];
+		out = [[[NSString alloc] initWithData:[[o fileHandleForReading]
+		    readDataToEndOfFile] encoding:NSUTF8StringEncoding]
+		    autorelease];
+		[t waitUntilExit];
+	NS_HANDLER
+		out = nil;
+	NS_ENDHANDLER
+	e = [[out componentsSeparatedByString:@"\n"] objectEnumerator];
+	while ((l = [e nextObject]) != nil)
+		if ([l hasPrefix:@"controlpath /"])
+			return [l substringFromIndex:12];
+	return nil;
+}
+
 - (void)ensureMaster
+{
+	/* One at a time: commands run on several threads, and one mustn't
+	 * clear the socket of a connection another has just made. */
+	@synchronized (self) {
+		[self ensureMasterLocked];
+	}
+}
+
+- (void)ensureMasterLocked
 {
 	NSMutableDictionary *env = [NSMutableDictionary dictionaryWithDictionary:
 	    [[NSProcessInfo processInfo] environment]];
 	NSMutableArray *check = [self baseArguments];
 	NSMutableArray *m = [self sshArguments];
 	NSString *who = [m lastObject];
+	NSString *sock;
+	NSDictionary *at;
 
 	[env addEntriesFromDictionary:[self sshEnvironment]];
 	[check addObjectsFromArray:[NSArray arrayWithObjects:@"-O", @"check",
 	    who, nil]];
 	if (SVRunQuiet(check, env) == 0)
 		return;
+	/* No connection answers. A socket left from before Server started
+	 * (the computer restarted, or Server was killed) would stop ssh making
+	 * a new one ("already exists, disabling multiplexing"), and every
+	 * command would then log in on its own: clear it. One made since is
+	 * left alone: it may be a connection still starting up. */
+	sock = [self controlPath:env];
+	at = sock ? [[NSFileManager defaultManager] attributesOfItemAtPath:sock
+	    error:NULL] : nil;
+	if ([[at fileType] isEqual:NSFileTypeSocket] && SVLaunched != nil &&
+	    [[at fileModificationDate] compare:SVLaunched] == NSOrderedAscending)
+		[[NSFileManager defaultManager] removeItemAtPath:sock error:NULL];
 	/* -f: ssh goes to the background once signed in; with no stdio of
 	 * ours, nothing waits on it. A root with a password fails here, and
 	 * commands then connect directly, as before. ssh keeps the first value

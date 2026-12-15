@@ -1604,26 +1604,20 @@ SVHostLabel(SVConnection *c)
 
 /* ---- saving into ~/Downloads ------------------------------------------ */
 
-/* Copy files from the computer into ~/Downloads with sftp, as `names`.
- * Each arrives as NAME.part and is renamed when all are in, so Downloads
- * never holds half a file under its real name. `key` names the save for
- * savingFor: (the page shows its progress against `total` bytes); the
- * result is reported when sftp ends. sftp gets the same environment as
- * Server's ssh commands: without server-askpass a root with no password
- * can't log in, and the save failed without a word. */
+/* Copy files from the computer into ~/Downloads, as `names`, with
+ * `ssh … cat`: the same login every other command uses. (sftp -b runs ssh
+ * in BatchMode, which turns off server-askpass, so a root with no password
+ * refused it whenever there was no shared connection.) Each file arrives
+ * as NAME.part, one after another, and they are renamed when all are in,
+ * so Downloads never holds half a file under its real name. `key` names
+ * the save for savingFor: (the page shows its progress against `total`
+ * bytes); the result is reported when the last copy ends. */
 - (void)download:(NSArray *)remotes as:(NSArray *)names total:(double)total
 	     key:(NSString *)key title:(NSString *)title from:(SVConnection *)c
 {
 	NSString *down = [NSHomeDirectory() stringByAppendingPathComponent:
 	    @"Downloads"];
-	NSMutableArray *a = [c sshArguments];
-	NSString *target = [a lastObject];
-	NSMutableDictionary *env = [NSMutableDictionary dictionaryWithDictionary:
-	    [[NSProcessInfo processInfo] environment]];
-	NSMutableString *batch = [NSMutableString string];
 	NSMutableArray *parts = [NSMutableArray array];
-	NSTask *t = [[NSTask new] autorelease];
-	NSPipe *in = [NSPipe pipe], *err = [NSPipe pipe];
 	NSMutableDictionary *st;
 	NSUInteger i;
 
@@ -1631,57 +1625,84 @@ SVHostLabel(SVConnection *c)
 		return;		/* already saving that */
 	[[NSFileManager defaultManager] createDirectoryAtPath:down
 	    withIntermediateDirectories:YES attributes:nil error:NULL];
-	for (i = 0; i < [remotes count]; i++) {
-		NSString *part = [[down stringByAppendingPathComponent:
-		    [names objectAtIndex:i]] stringByAppendingString:@".part"];
-		[parts addObject:part];
-		[batch appendFormat:@"get \"%@\" \"%@\"\n",
-		    [remotes objectAtIndex:i], part];
-	}
-	[c ensureMaster];
-	[env addEntriesFromDictionary:[c sshEnvironment]];
-	[a removeLastObject];
-	[a insertObject:@"-b" atIndex:0];
-	[a insertObject:@"-" atIndex:1];
-	[a addObject:target];
-	[t setLaunchPath:@"/usr/bin/sftp"];
-	[t setCurrentDirectoryPath:@"/"];
-	[t setArguments:a];
-	[t setEnvironment:env];
-	[t setStandardInput:in];
-	[t setStandardOutput:[NSFileHandle fileHandleWithNullDevice]];
-	[t setStandardError:err];
-	st = [NSMutableDictionary dictionaryWithObjectsAndKeys:t, @"task",
-	    parts, @"parts", names, @"names", down, @"down", title, @"title",
-	    [NSNumber numberWithDouble:total], @"total", err, @"err",
-	    [c name], @"computer", nil];
-	[[NSNotificationCenter defaultCenter] addObserver:self
-	    selector:@selector(downloadEnded:)
-	    name:NSTaskDidTerminateNotification object:t];
+	for (i = 0; i < [remotes count]; i++)
+		[parts addObject:[[down stringByAppendingPathComponent:
+		    [names objectAtIndex:i]] stringByAppendingString:@".part"]];
+	st = [NSMutableDictionary dictionaryWithObjectsAndKeys:remotes,
+	    @"remotes", parts, @"parts", names, @"names", down, @"down",
+	    title, @"title", [NSNumber numberWithDouble:total], @"total",
+	    c, @"connection", [c name], @"computer",
+	    [NSNumber numberWithUnsignedInt:0], @"next", nil];
 	[saves setObject:st forKey:key];
-	NS_DURING
-		[t launch];
-		[[in fileHandleForWriting] writeData:[batch dataUsingEncoding:
-		    NSUTF8StringEncoding]];
-		[[in fileHandleForWriting] closeFile];
-		/* sftp's messages: read as they come, so a full pipe can't
-		 * stop it. */
-		[[err fileHandleForReading] readToEndOfFileInBackgroundAndNotify];
-		[[NSNotificationCenter defaultCenter] addObserver:self
-		    selector:@selector(downloadErrors:)
-		    name:NSFileHandleReadToEndOfFileCompletionNotification
-		    object:[err fileHandleForReading]];
-	NS_HANDLER
-		[[NSNotificationCenter defaultCenter] removeObserver:self
-		    name:NSTaskDidTerminateNotification object:t];
+	[c ensureMaster];
+	if (![self copyNext:st]) {
 		[saves removeObjectForKey:key];
-		SVInform(title, @"sftp couldn't be started.");
+		[self finishSave:st ok:NO];
 		return;
-	NS_ENDHANDLER
+	}
 	if (saveTimer == nil)
 		saveTimer = [[NSTimer scheduledTimerWithTimeInterval:1 target:self
 		    selector:@selector(saveTick:) userInfo:nil repeats:YES] retain];
 	[self render];
+}
+
+/* Start copying the save's next file; NO if ssh couldn't be started. */
+- (BOOL)copyNext:(NSMutableDictionary *)st
+{
+	SVConnection *c = [st objectForKey:@"connection"];
+	NSUInteger i = [[st objectForKey:@"next"] unsignedIntValue];
+	NSString *remote = [[st objectForKey:@"remotes"] objectAtIndex:i];
+	NSString *part = [[st objectForKey:@"parts"] objectAtIndex:i];
+	NSMutableArray *a = [c sshArguments];
+	NSMutableDictionary *env = [NSMutableDictionary dictionaryWithDictionary:
+	    [[NSProcessInfo processInfo] environment]];
+	NSTask *t = [[NSTask new] autorelease];
+	NSPipe *err = [NSPipe pipe];
+	NSFileHandle *out;
+
+	[[NSFileManager defaultManager] createFileAtPath:part contents:nil
+	    attributes:nil];
+	if ((out = [NSFileHandle fileHandleForWritingAtPath:part]) == nil) {
+		[st setObject:[@"Can't write to Downloads." dataUsingEncoding:
+		    NSUTF8StringEncoding] forKey:@"errors"];
+		return NO;
+	}
+	[env addEntriesFromDictionary:[c sshEnvironment]];
+	[a addObject:[NSString stringWithFormat:@"cat -- '%@'",
+	    [remote stringByReplacingOccurrencesOfString:@"'"
+	    withString:@"'\\''"]]];
+	[t setLaunchPath:@"/usr/bin/ssh"];
+	[t setCurrentDirectoryPath:@"/"];
+	[t setArguments:a];
+	[t setEnvironment:env];
+	[t setStandardInput:[NSFileHandle fileHandleWithNullDevice]];
+	[t setStandardOutput:out];
+	[t setStandardError:err];
+	[st setObject:t forKey:@"task"];
+	[st setObject:err forKey:@"err"];
+	[st removeObjectForKey:@"errors"];
+	[[NSNotificationCenter defaultCenter] addObserver:self
+	    selector:@selector(downloadEnded:)
+	    name:NSTaskDidTerminateNotification object:t];
+	NS_DURING
+		[t launch];
+		[out closeFile];	/* ssh has its own copy */
+		/* ssh's messages: read as they come, so a full pipe can't
+		 * stop it. */
+		[[NSNotificationCenter defaultCenter] addObserver:self
+		    selector:@selector(downloadErrors:)
+		    name:NSFileHandleReadToEndOfFileCompletionNotification
+		    object:[err fileHandleForReading]];
+		[[err fileHandleForReading] readToEndOfFileInBackgroundAndNotify];
+	NS_HANDLER
+		[[NSNotificationCenter defaultCenter] removeObserver:self
+		    name:NSTaskDidTerminateNotification object:t];
+		[out closeFile];
+		[st setObject:[@"ssh couldn't be started." dataUsingEncoding:
+		    NSUTF8StringEncoding] forKey:@"errors"];
+		return NO;
+	NS_ENDHANDLER
+	return YES;
 }
 
 - (void)downloadErrors:(NSNotification *)n
@@ -1733,12 +1754,8 @@ SVHostLabel(SVConnection *c)
 	NSTask *t = [n object];
 	NSString *key = nil, *k;
 	NSEnumerator *e = [saves keyEnumerator];
-	NSDictionary *st;
-	NSFileManager *fm = [NSFileManager defaultManager];
-	NSArray *parts, *names;
-	NSString *why;
-	NSUInteger i;
-	BOOL ok;
+	NSMutableDictionary *st;
+	NSUInteger next;
 
 	[[NSNotificationCenter defaultCenter] removeObserver:self
 	    name:NSTaskDidTerminateNotification object:t];
@@ -1747,11 +1764,33 @@ SVHostLabel(SVConnection *c)
 			key = k;
 	if (key == nil)
 		return;
-	st = [[[saves objectForKey:key] retain] autorelease];
+	st = [saves objectForKey:key];
+	next = [[st objectForKey:@"next"] unsignedIntValue] + 1;
+	if ([t terminationStatus] == 0 &&
+	    next < [[st objectForKey:@"remotes"] count]) {
+		[st setObject:[NSNumber numberWithUnsignedInt:next]
+		    forKey:@"next"];
+		if ([self copyNext:st])
+			return;
+	}
+	/* ssh's stderr may still be on its way: wait for it, briefly. */
+	if ([t terminationStatus] != 0 && [st objectForKey:@"errors"] == nil)
+		[[NSRunLoop currentRunLoop] runUntilDate:
+		    [NSDate dateWithTimeIntervalSinceNow:0.3]];
+	st = [[st retain] autorelease];
 	[saves removeObjectForKey:key];
-	parts = [st objectForKey:@"parts"];
-	names = [st objectForKey:@"names"];
-	ok = [t terminationStatus] == 0;
+	[self finishSave:st ok:[t terminationStatus] == 0];
+}
+
+/* Rename the .part files (or remove them) and say how it went. */
+- (void)finishSave:(NSDictionary *)st ok:(BOOL)ok
+{
+	NSFileManager *fm = [NSFileManager defaultManager];
+	NSArray *parts = [st objectForKey:@"parts"];
+	NSArray *names = [st objectForKey:@"names"];
+	NSString *why;
+	NSUInteger i;
+
 	for (i = 0; ok && i < [parts count]; i++)
 		if (![fm fileExistsAtPath:[parts objectAtIndex:i]])
 			ok = NO;
