@@ -6,3 +6,5 @@
 </ul>
 <p><b>Check for Errors</b> reads every block and repairs what it can, while you keep working.</p>
 <p><b>Disks not in use</b> lists disks that aren't in a pool. <b>New Pool</b> makes a pool from them, and <b>Add Disks</b> makes an existing pool bigger, or turns a one-disk pool into a mirror. Everything on the disks you pick is erased.</p>
+<p><b>A mirror for the disk NextBSD starts from.</b> When you add a disk to the pool the computer starts from, the new disk gets the same partitions, its own copy of the startup files and an entry in the computer's startup list, so it can start the computer on its own if the first disk fails. While the new disk receives its copy, Storage says so; you can keep working.</p>
+<p><b>Remove</b>, beside each disk of a mirror, takes that disk out. The pool keeps working on the other disks; nothing is erased, and the disk is then listed under <b>Disks not in use</b>.</p>
