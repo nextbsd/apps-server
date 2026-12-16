@@ -559,12 +559,24 @@ D(id v)
 			    @"RAID-Z: spread over the disks with parity; any one can fail." :
 			    nd == 1 ? @"One disk: no spare copy." : @"Disks"];
 			d = [[grp objectForKey:@"disks"] objectEnumerator];
-			while ((dk = [d nextObject]) != nil)
-				[p note:[NSString stringWithFormat:@"    %@  ·  %@  ·  %@",
-				    S([dk objectForKey:@"disk"]),
+			while ((dk = [d nextObject]) != nil) {
+				NSString *line = [NSString stringWithFormat:
+				    @"    %@  ·  %@  ·  %@", S([dk objectForKey:@"disk"]),
 				    SVBytes(D([dk objectForKey:@"size"])),
 				    [[dk objectForKey:@"state"] isEqual:@"ONLINE"] ?
-				    @"Healthy" : S([dk objectForKey:@"state"])]];
+				    @"Healthy" : S([dk objectForKey:@"state"])];
+
+				/* A mirror can give up a disk while another keeps a
+				   copy (nextbsd/nextbsd#964). */
+				if ([lay isEqual:@"mirror"] && nd > 1)
+					[p row:line detail:@"" buttons:[NSArray
+					    arrayWithObject:SVButton(@"Remove…", self,
+					    @selector(removeDisk:), [NSArray
+					    arrayWithObjects:name, S([dk objectForKey:
+					    @"disk"]), nil])]];
+				else
+					[p note:line];
+			}
 		}
 		if (scrubbing)
 			[p note:@"Checking every block for errors… you can keep working."];
@@ -599,6 +611,12 @@ D(id v)
 
 	if (![scan length])
 		return @"Never checked for errors.";
+	/* A disk just added to a mirror being given its copy. */
+	if ([scan hasPrefix:@"resilver in progress"])
+		return @"Copying everything to the new disk… you can keep working.";
+	if ([scan hasPrefix:@"resilvered"] && on.location != NSNotFound)
+		return [NSString stringWithFormat:@"New disk copied %@",
+		    [scan substringFromIndex:on.location + 4]];
 	if (![scan hasPrefix:@"scrub repaired"] || on.location == NSNotFound ||
 	    with.location == NSNotFound)
 		return [@"Last check: " stringByAppendingString:scan];
@@ -674,6 +692,21 @@ D(id v)
 	args = [NSMutableArray arrayWithObjects:@"pool", @"create", name, layout, nil];
 	[args addObjectsFromArray:disks];
 	[self change:args on:current busy:@"Creating the pool"];
+}
+
+- (void)removeDisk:(id)sender
+{
+	NSArray *a = O(sender);
+	NSString *pool = [a objectAtIndex:0], *disk = [a objectAtIndex:1];
+
+	if (!SVConfirm([NSString stringWithFormat:@"Remove %@ from %@?", disk,
+	    pool], [NSString stringWithFormat:@"%@ keeps working on its other "
+	    "disk, but %@ no longer holds a copy. Nothing is erased: %@ is "
+	    "then a disk not in use, which you can add again or use for "
+	    "something else.", pool, disk, disk], @"Remove"))
+		return;
+	[self change:[NSArray arrayWithObjects:@"pool", @"detach", pool, disk,
+	    nil] on:current busy:@"Removing the disk"];
 }
 
 - (void)addDisks:(id)sender
