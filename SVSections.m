@@ -70,6 +70,12 @@ D(id v)
 		[self load:@"servers" args:[NSArray arrayWithObjects:@"directory",
 		    @"servers", nil] for:c];
 	} else if ([s isEqual:@"software"]) {
+		/* The channels are asked from the network: not on every tick
+		 * of a running update. */
+		if (![[[[cache objectForKey:[c name]] objectForKey:@"update"]
+		    objectForKey:@"state"] isEqual:@"running"])
+			[self load:@"channels" args:[NSArray arrayWithObjects:
+			    @"update", @"channel", nil] for:c];
 		[self load:@"update" args:[NSArray arrayWithObjects:@"update",
 		    @"status", nil] for:c];
 	} else if ([s isEqual:@"storage"]) {
@@ -381,6 +387,60 @@ D(id v)
 
 /* ---- Updates ----------------------------------------------------------- */
 
+/* The update channel the shown computer follows ("beta"), or nil: an older NextBSD, or a
+ * repository config of its own. */
+- (NSString *)channel
+{
+	NSEnumerator *e = [[[self cached:@"channels"] objectForKey:@"channels"]
+	    objectEnumerator];
+	NSDictionary *ch;
+
+	while ((ch = [e nextObject]) != nil)
+		if ([[ch objectForKey:@"current"] boolValue])
+			return S([ch objectForKey:@"name"]);
+	return nil;
+}
+
+/* "Update channel", with every channel published for that computer. Not
+ * while an update runs or waits for its restart: serveradmin refuses then. */
+- (void)renderChannel:(SVPage *)p update:(NSDictionary *)u
+{
+	NSString *now = [self channel];
+	NSEnumerator *e = [[[self cached:@"channels"] objectForKey:@"channels"]
+	    objectEnumerator];
+	NSDictionary *ch;
+	NSPopUpButton *pop;
+
+	if (now == nil)
+		return;
+	pop = [[[NSPopUpButton alloc] initWithFrame:
+	    NSMakeRect(0, 0, 130, SV_FIELD_H) pullsDown:NO] autorelease];
+	while ((ch = [e nextObject]) != nil)
+		[pop addItemWithTitle:[S([ch objectForKey:@"name"])
+		    capitalizedString]];
+	[pop selectItemWithTitle:[now capitalizedString]];
+	[pop setTarget:self];
+	[pop setAction:@selector(channelChanged:)];
+	[pop setEnabled:![[u objectForKey:@"state"] isEqual:@"running"] &&
+	    ![[u objectForKey:@"restart"] isEqual:@"pending"]];
+	[p row:@"Update channel" detail:nil buttons:
+	    [NSArray arrayWithObject:pop]];
+}
+
+- (void)channelChanged:(id)sender
+{
+	NSString *name = [[sender titleOfSelectedItem] lowercaseString];
+	SVConnection *c = current;
+
+	if ([name isEqual:[self channel]])
+		return;
+	[self change:[NSArray arrayWithObjects:@"update", @"channel", name, nil]
+	    on:c busy:@"Changing the update channel" then:^(id j) {
+		[self change:[NSArray arrayWithObjects:@"update", @"check", nil]
+		    on:c busy:nil];
+	}];
+}
+
 - (void)renderUpdates:(SVPage *)p
 {
 	NSDictionary *u = [self cached:@"update"], *st = [current status];
@@ -417,9 +477,17 @@ D(id v)
 		[p buttons:[NSArray arrayWithObject:SVButton(@"Install Now…", self,
 		    @selector(updateInstall:), nil)]];
 	} else if ([[u objectForKey:@"pending"] boolValue]) {
+		NSString *have = [NSString stringWithFormat:@"%@.%@",
+		    S([st objectForKey:@"version"]), S([st objectForKey:@"build"])];
 		[p text:[NSString stringWithFormat:@"NextBSD %@ · %@ · replaces all "
 		    "of NextBSD at once. Needs a restart.",
 		    S([u objectForKey:@"available"]), SVBytes(D([u objectForKey:@"size"]))]];
+		/* After a change of channel it can be a lower build. */
+		if ([self channel] != nil && [S([u objectForKey:@"available"])
+		    compare:have options:NSNumericSearch] == NSOrderedAscending)
+			[p note:[NSString stringWithFormat:@"The %@ channel has "
+			    "this earlier version. This computer has %@.",
+			    [[self channel] capitalizedString], have]];
 		[p buttons:[NSArray arrayWithObject:SVButton(@"Download", self,
 		    @selector(updateDo:), @"download")]];
 	} else {
@@ -432,6 +500,7 @@ D(id v)
 		[p buttons:[NSArray arrayWithObject:SVButton(@"Check for Updates",
 		    self, @selector(updateDo:), @"check")]];
 	}
+	[self renderChannel:p update:u];
 	[p endCard];
 
 	[p heading:@"Installed Versions"];
