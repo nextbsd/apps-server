@@ -868,9 +868,12 @@ D(id v)
 		} else
 			[bs addObject:SVButton(@"Check for Upgrade", self,
 			    @selector(baseCheck:), nil)];
+		/* While the snapshot before an upgrade is there; going
+		 * back removes it (nextbsd/nextbsd-userland#785). */
 		if ([[base objectForKey:@"can_revert"] boolValue])
 			[bs addObject:SVButton(@"Go Back…", self,
-			    @selector(baseRevert:), nil)];
+			    @selector(baseRevert:),
+			    [base objectForKey:@"revert_version"])];
 		/* No jails left: it can go (nextbsd/nextbsd-userland#722). */
 		if ([[jl objectForKey:@"jails"] count] == 0 &&
 		    [current supports:@"progress"])
@@ -1082,9 +1085,14 @@ SVTimeLeft(double s)
 
 - (void)baseRevert:(id)sender
 {
-	if (SVConfirm(@"Go back to the version before the upgrade?", @"Every "
-	    "jail here restarts once on it. Their own files stay as they are.",
-	    @"Go Back"))
+	NSString *v = O(sender);
+	NSString *q = [v isKindOfClass:[NSString class]] && [v length] ?
+	    [NSString stringWithFormat:@"Go back to FreeBSD %@?", v] :
+	    @"Go back to the version before the upgrade?";
+
+	if (SVConfirm(q, @"Every jail here restarts once on it. Their own "
+	    "files stay as they are. Afterwards there's nothing more to go "
+	    "back to until the next upgrade.", @"Go Back"))
 		[self change:[NSArray arrayWithObjects:@"jailbase", @"revert", nil]
 		    on:current busy:@"Going back"];
 }
