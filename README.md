@@ -40,6 +40,7 @@ and the decisions are recorded on the epic.
 | Updates | Update.app's flow (check, download, install, restart) and Installed Versions (boot environments) |
 | Storage | Pools and their disks; Check for Errors (scrub); New Pool, Add Disks |
 | Jails | One FreeBSD base system per computer (pkgbase); thin jails with a name only; Start, Stop, Restart, Console, Security, Move or Clone, Delete |
+| Network Boot | Start other computers with NextBSD's live ISO over the wired network, for amd64 and arm64: Turn On, Turn Off, Update |
 | Logs | Crash dumps over the network (netdump), who's connected, recent events |
 
 The Help book is `Resources/Server.help`.

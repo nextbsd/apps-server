@@ -16,6 +16,7 @@
 <chapter id="jails" name="Jails" src="jails.xlp" keywords="jail freebsd base system nginx local bonjour">
   <section id="moving-jails" name="Moving and cloning jails" src="moving.xlp" keywords="move clone copy computer"/>
 </chapter>
+<chapter id="netboot" name="Network Boot" src="netboot.xlp" keywords="network boot pxe ipxe start usb install dhcp"/>
 <chapter id="logs" name="Logs and crash dumps" src="logs.xlp" keywords="logs crash dump panic netdump events"/>
 <chapter id="trouble" name="If something doesn't work" src="trouble.xlp" keywords="problem error connect remote login password identity away ethernet"/>
 </document>

@@ -1,0 +1,9 @@
+<p><b>Network Boot</b> starts other computers with NextBSD over the wired network, without a USB stick. They run NextBSD from memory; nothing on their disks changes.</p>
+<ul>
+  <li>Click <b>Turn On</b>. The first time, Server downloads NextBSD for 64-bit PCs and for 64-bit ARM computers, and <b>iPXE</b>, a small program that starts them. Each computer gets the one that fits it.</li>
+  <li>On the other computer, open the start-up menu (often F12, F11 or Esc) and choose the network port, <b>PXE</b> or <b>IPv4</b>. Turn off Secure Boot first.</li>
+  <li>It needs memory for all of NextBSD: the size shown in <b>What computers start</b>, plus 1 GB.</li>
+  <li><b>Update</b> downloads the newest NextBSD if there is one. <b>Turn Off</b> keeps the downloads; <b>Delete Downloads</b> removes them.</li>
+</ul>
+<p><b>Your router stays in charge.</b> The network's own router (or other DHCP server) goes on giving out addresses. This computer only answers computers that ask to start from the network, and tells them where NextBSD is. On a network where nothing gives out addresses, Network Boot can't work.</p>
+<p>Anyone on the network can start NextBSD this way while it's on. The connection isn't encrypted, so use it on a network you trust.</p>

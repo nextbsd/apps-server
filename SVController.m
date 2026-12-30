@@ -12,7 +12,7 @@ static NSArray *
 SVSections(void)
 {
 	return [NSArray arrayWithObjects:@"overview", @"users", @"software",
-	    @"storage", @"jails", @"logs", nil];
+	    @"storage", @"jails", @"netboot", @"logs", nil];
 }
 
 static NSString *
@@ -20,7 +20,8 @@ SVSectionTitle(NSString *s)
 {
 	NSDictionary *t = [NSDictionary dictionaryWithObjectsAndKeys:
 	    @"Overview", @"overview", @"Users", @"users", @"Updates", @"software",
-	    @"Storage", @"storage", @"Jails", @"jails", @"Logs", @"logs", nil];
+	    @"Storage", @"storage", @"Jails", @"jails",
+	    @"Network Boot", @"netboot", @"Logs", @"logs", nil];
 	return [t objectForKey:s];
 }
 
@@ -758,9 +759,9 @@ SVFoldProgress(NSMutableDictionary *st, NSDictionary *pr)
 	default:
 		break;
 	}
-	/* A job with progress draws its own card in Jails. */
+	/* A job with progress draws its own card in Jails and Network Boot. */
 	if ((b = [self busyFor:current]) != nil && !([self progressFor:current] &&
-	    [section isEqual:@"jails"]))
+	    ([section isEqual:@"jails"] || [section isEqual:@"netboot"])))
 		[p note:[b stringByAppendingString:@"…"]];
 	if ([section isEqual:@"overview"])
 		[self renderOverview:p];
@@ -772,6 +773,8 @@ SVFoldProgress(NSMutableDictionary *st, NSDictionary *pr)
 		[self renderStorage:p];
 	else if ([section isEqual:@"jails"])
 		[self renderJails:p];
+	else if ([section isEqual:@"netboot"])
+		[self renderNetboot:p];
 	else if ([section isEqual:@"logs"])
 		[self renderLogs:p];
 	[p finish];

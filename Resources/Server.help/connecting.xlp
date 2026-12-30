@@ -7,6 +7,7 @@
     <tr><td><b>Updates</b></td><td>NextBSD versions</td></tr>
     <tr><td><b>Storage</b></td><td>Pools and disks</td></tr>
     <tr><td><b>Jails</b></td><td>FreeBSD systems on it</td></tr>
+    <tr><td><b>Network Boot</b></td><td>Starting other computers</td></tr>
     <tr><td><b>Logs</b></td><td>Crash dumps and events</td></tr>
   </table>
   <tip>A dot beside <b>Updates</b> means an update there needs your attention.</tip>
