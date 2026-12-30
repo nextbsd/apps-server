@@ -63,6 +63,7 @@
 - (void)renderStorage:(SVPage *)p;
 - (void)renderJails:(SVPage *)p;
 - (void)renderProgress:(SVPage *)p state:(NSMutableDictionary *)st;
+- (void)renderNetboot:(SVPage *)p;
 - (void)renderLogs:(SVPage *)p;
 - (void)loadSection:(NSString *)s for:(SVConnection *)c;
 @end

@@ -88,6 +88,10 @@ D(id v)
 		    @"status", nil] for:c];
 		[self load:@"jails" args:[NSArray arrayWithObjects:@"jail", @"list",
 		    nil] for:c];
+	} else if ([s isEqual:@"netboot"]) {
+		if ([c supports:@"netboot"])
+			[self load:@"netboot" args:[NSArray arrayWithObjects:
+			    @"netboot", @"status", nil] for:c];
 	} else if ([s isEqual:@"logs"]) {
 		[self load:@"crash" args:[NSArray arrayWithObjects:@"crashdumps",
 		    @"status", nil] for:c];
@@ -1522,6 +1526,112 @@ SVProcessorName(NSString *arch, BOOL computer)
 		SVInform(@"Copy", @"sftp couldn't be started.");
 	NS_ENDHANDLER
 	[self setBusy:nil for:current];
+}
+
+/* ---- Network Boot ------------------------------------------------------ */
+
+- (void)renderNetboot:(SVPage *)p
+{
+	NSDictionary *nb = [self cached:@"netboot"];
+	NSArray *images = [nb objectForKey:@"images"];
+	NSString *edition = S([nb objectForKey:@"edition"]);
+	NSEnumerator *e;
+	NSDictionary *d;
+	BOOL on = [[nb objectForKey:@"on"] boolValue];
+
+	[p title:@"Network Boot"];
+	if (![current supports:@"netboot"]) {
+		[p text:@"Network Boot needs a newer NextBSD on this computer. "
+		    "Install it in Updates."];
+		return;
+	}
+	if (nb == nil) {
+		[p note:@"Loading…"];
+		[self errorLine:p key:@"netboot"];
+		return;
+	}
+	if (![[nb objectForKey:@"available"] boolValue]) {
+		[p text:@"Network Boot needs netbootd, which isn't installed on "
+		    "this computer."];
+		return;
+	}
+	if ([self progressFor:current] != nil) {
+		[self renderProgress:p state:[self progressFor:current]];
+		return;
+	}
+	[p beginCard:on ? @"On" : @"Off"];
+	if (on) {
+		[p text:@"Computers on the same wired network can start NextBSD "
+		    "from this one. In the computer's start-up menu, choose its "
+		    "network port (PXE, IPv4)."];
+		[p note:@"What's on that computer's disks stays as it is."];
+	} else
+		[p text:@"Start other computers on the wired network with NextBSD "
+		    "from this one: no USB stick, and nothing changes on their "
+		    "disks."];
+	if (![[nb objectForKey:@"wired"] boolValue])
+		[p note:@"This computer has no connected Ethernet. Network Boot "
+		    "needs it; WLAN can't be used."];
+	if ([self busyFor:current] == nil) {
+		if (on)
+			[p buttons:[NSArray arrayWithObjects:
+			    SVButton(@"Turn Off", self, @selector(netbootOff:), nil),
+			    SVButton(@"Update", self, @selector(netbootOn:), edition),
+			    nil]];
+		else {
+			NSButton *b = SVButton(@"Turn On", self,
+			    @selector(netbootOn:), [edition length] ? edition :
+			    @"desktop");
+			[b setEnabled:[[nb objectForKey:@"wired"] boolValue]];
+			[p buttons:[NSArray arrayWithObject:b]];
+		}
+	}
+	[p endCard];
+	if ([images count] == 0) {
+		[p note:@"Turning it on downloads NextBSD for 64-bit PCs and for "
+		    "64-bit ARM computers, and iPXE, which starts them. The "
+		    "network keeps its own router: this computer gives out no "
+		    "addresses."];
+		return;
+	}
+	[p heading:@"What computers start"];
+	e = [images objectEnumerator];
+	while ((d = [e nextObject]) != nil)
+		[p row:[S([d objectForKey:@"arch"]) isEqual:@"arm64"] ?
+		    @"64-bit ARM computers" : @"64-bit PCs"
+		    detail:[NSString stringWithFormat:@"%@ · %@",
+		    S([d objectForKey:@"name"]), SVBytes(D([d objectForKey:@"size"]))]
+		    buttons:nil];
+	if ([self busyFor:current] == nil) {
+		BOOL server = [edition isEqual:@"server"];
+		[p buttons:[NSArray arrayWithObjects:
+		    SVButton(server ? @"Use the Desktop Instead" :
+		    @"Use the Text Console Instead", self, @selector(netbootOn:),
+		    server ? @"desktop" : @"server"),
+		    SVButton(@"Delete Downloads…", self, @selector(netbootRemove:),
+		    nil), nil]];
+	}
+}
+
+- (void)netbootOn:(id)sender
+{
+	[self job:[NSArray arrayWithObjects:@"netboot", @"on",
+	    O(sender), nil] on:current busy:@"Setting up Network Boot" then:nil];
+}
+
+- (void)netbootOff:(id)sender
+{
+	[self change:[NSArray arrayWithObjects:@"netboot", @"off", nil]
+	    on:current busy:@"Turning off Network Boot"];
+}
+
+- (void)netbootRemove:(id)sender
+{
+	if (!SVConfirm(@"Delete the downloads?", @"Network Boot is turned off. "
+	    "Turning it on again downloads NextBSD again.", @"Delete"))
+		return;
+	[self change:[NSArray arrayWithObjects:@"netboot", @"remove", nil]
+	    on:current busy:@"Deleting the downloads"];
 }
 
 /* ---- Logs -------------------------------------------------------------- */
